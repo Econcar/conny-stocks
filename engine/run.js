@@ -145,12 +145,13 @@ async function loadSchedule() {
 }
 
 // Är jobbet dags enligt schemat? Utan sparad körtid räknas senaste AI-anropet i
-// ai_usage – så en missad körning (t.ex. slut på krediter) tas igen nästa dag.
+// ai_usage – så en missad körning (t.ex. slut på krediter) tas igen nästa dag, och
+// en reservkörning samma dygn (se engine.yml) inte kör om dagliga AI-jobb.
 async function isDue(settings, id, now) {
   const job = ENGINE_JOBS.find((j) => j.id === id);
   const s = settings[id];
   let fallback = null;
-  if (!s.last_run_at && s.every_days > 1 && job.ctx) {
+  if (!s.last_run_at && s.every_days >= 1 && job.ctx) {
     try {
       fallback = await lastAiUsageAt(job.ctx);
     } catch (err) {
@@ -246,7 +247,11 @@ async function runNews(args, sources, deepOn) {
         // Steg 2: djupanalys om triagen flaggar materiellt (och taket inte nåtts).
         if (deepOn && (analysis.impact_score || 0) >= DEEP_THRESHOLD && deepCount < DEEP_MAX) {
           try {
-            analysis = await deepAnalyze(doc);
+            const deep = await deepAnalyze(doc);
+            // 2026-11-30 kom en djupanalys tillbaka tom (sentiment/summary saknades) –
+            // behåll då triagen i stället för att spara en innehållslös rad.
+            if (!deep || !deep.summary || !deep.sentiment) throw new Error('tomt svar från modellen');
+            analysis = deep;
             model = DEEP_MODEL;
             deepCount++;
           } catch (err) {

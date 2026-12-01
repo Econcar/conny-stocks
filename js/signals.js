@@ -129,7 +129,7 @@ function applySignalFilters() {
   const countEl = document.getElementById('signals-count');
   if(!signalsCache) return;
   if(!signalsCache.length) {
-    list.innerHTML = `<div class="muted" style="padding:20px 4px">Inga signaler ännu. Motorn skördar och analyserar nyheter dagligen 06:00 UTC.</div>`;
+    list.innerHTML = `<div class="muted" style="padding:20px 4px">Inga signaler ännu. Motorn skördar och analyserar nyheter dagligen 05:17 UTC.</div>`;
     if(countEl) countEl.textContent = '·';
     return;
   }

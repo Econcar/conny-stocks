@@ -111,9 +111,9 @@ function toSignalRows(doc, analysis, model) {
     external_id: doc.external_id,
     url: doc.url,
     published_at: doc.published_at,
-    sentiment: analysis.sentiment,
+    sentiment: analysis.sentiment ?? null,
     impact_score: clamp01(analysis.impact_score),
-    summary: analysis.summary,
+    summary: analysis.summary ?? null,
     confidence: clamp01(analysis.confidence),
     analysis: analysis.analysis || null,
     model: model || null

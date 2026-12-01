@@ -61,7 +61,7 @@ function aiGuideHtml(here) {
       </div>
       <div style="margin-top:10px"><b style="color:var(--text)">Flödet</b> – varje steg bygger på det förra:</div>
       ${step('cio', 1, '✦ Kör CIO-analys', link('dashboard', 'Översikt'),
-        'Makrobilden: vilken regim vi är i, hur aktier, räntor, guld och kassa ska viktas, och vilka sektorer som ska över- respektive underviktas. Körs automatiskt varje morgon (06:00 UTC) – finns dagens redan kan du hoppa över knappen.')}
+        'Makrobilden: vilken regim vi är i, hur aktier, räntor, guld och kassa ska viktas, och vilka sektorer som ska över- respektive underviktas. Körs automatiskt varje morgon (05:17 UTC) – finns dagens redan kan du hoppa över knappen.')}
       ${step('pm', 2, '✦ Kör Portföljgenomlysning', `${link('portfolio', 'Min portfölj')} eller inne i en ${link('aifund', 'AI-fond')}`,
         'Ställer innehaven mot senaste CIO-analysen och riskbarometern: vad som ska säljas, minskas, köpas och behållas, målnivå för kassan och vilka bolag portföljen behöver.')}
       ${step('screener', 3, '⚡ Applicera AI:ns filter i Screenern', 'knappen under genomlysningen',
@@ -135,7 +135,7 @@ async function renderCioCard(force) {
     if(cioMode !== 'daily') return;
     const a = data && data[0];
     if(!a) {
-      sub.innerHTML = 'Ingen daglig analys ännu – motorn skriver en varje morgon (06:00 UTC). Kör en själv med knappen.' + cioMineLine();
+      sub.innerHTML = 'Ingen daglig analys ännu – motorn skriver en varje morgon (05:17 UTC). Kör en själv med knappen.' + cioMineLine();
       out.innerHTML = '';
       return;
     }

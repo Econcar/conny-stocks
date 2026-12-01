@@ -88,7 +88,7 @@ async function renderEngineSchedule(){
       <div style="flex:1;min-width:240px"><div class="card-title" style="margin-bottom:4px">Automatiska analyser (motorn)</div>
         <div style="font-size:13px" id="engine-status">${paused
           ? '<span style="color:var(--red)"><b>Pausad</b> – inga automatiska analyser körs förrän du startar motorn igen.</span>'
-          : `Motorn startar en gång per dygn, ca ${new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), ENGINE_CRON_UTC_HOUR)).toLocaleTimeString('sv-SE', { hour: '2-digit', minute: '2-digit' })} svensk tid, och kör de jobb som är på och dags.`}</div></div>
+          : `Motorn startar en gång per dygn, ca ${new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), ENGINE_CRON_UTC_HOUR, ENGINE_CRON_UTC_MINUTE)).toLocaleTimeString('sv-SE', { hour: '2-digit', minute: '2-digit' })} svensk tid, och kör de jobb som är på och dags.`}</div></div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <button class="ghost-btn" id="engine-pause-all" onclick="setEngineJob('all',{enabled:${paused}})"${dis}>${paused ? '▶ Starta motorn igen' : '⏸ Pausa hela motorn'}</button>
         <a class="ghost-btn" href="${ENGINE_WORKFLOW_URL}" target="_blank" rel="noopener" style="text-decoration:none;white-space:nowrap" title="Run workflow kör de jobb som är på och dags enligt schemat">Kör nu i GitHub ↗</a>

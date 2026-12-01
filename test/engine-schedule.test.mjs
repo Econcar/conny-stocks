@@ -55,7 +55,8 @@ test('paus: enskilt jobb, hela motorn och djupanalys när nyhetstriagen är av',
 
 test('nästa körning: nästa dygnsstart då jobbet är dags', () => {
   const s = engineSettingsMerge([{ id: 'megatrends', last_run_at: at(1, 6, 10).toISOString() }, { id: 'risk', last_run_at: at(1, 6, 5).toISOString() }]);
-  assert.equal(engineNextRun(s, 'megatrends', at(1, 12)).toISOString(), at(8).toISOString());
-  assert.equal(engineNextRun(s, 'risk', at(1, 12)).toISOString(), at(2).toISOString());
-  assert.equal(engineNextRun(s, 'risk', at(2, 5)).toISOString(), at(2).toISOString()); // före dagens start
+  // motorns ordinarie start är 05:17 UTC (engine.yml)
+  assert.equal(engineNextRun(s, 'megatrends', at(1, 12)).toISOString(), at(8, 5, 17).toISOString());
+  assert.equal(engineNextRun(s, 'risk', at(1, 12)).toISOString(), at(2, 5, 17).toISOString());
+  assert.equal(engineNextRun(s, 'risk', at(2, 5)).toISOString(), at(2, 5, 17).toISOString()); // före dagens start
 });

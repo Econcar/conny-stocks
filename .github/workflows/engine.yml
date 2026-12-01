@@ -4,7 +4,13 @@ name: signal-engine
 
 on:
   schedule:
-    - cron: '0 6 * * *' # dagligen 06:00 UTC (~08:00 svensk sommartid)
+    # GitHub startar schemalagda körningar när det finns kapacitet – körningar på hel timme
+    # kom 9–13 h sent och 2026-12-01 uteblev de helt. Därför udda minuter och två reservtider:
+    # motorn hoppar över jobb som redan körts samma dygn (shared/engine-schedule.js), så en
+    # reservkörning kostar inget när morgonkörningen gått.
+    - cron: '17 5 * * *'  # 05:17 UTC – ordinarie morgonkörning
+    - cron: '47 11 * * *' # reserv
+    - cron: '23 17 * * *' # reserv
   workflow_dispatch: # tillåt manuell körning från Actions-fliken
     inputs:
       demo:

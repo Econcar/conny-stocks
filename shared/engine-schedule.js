@@ -2,10 +2,12 @@
 //   appen:  <script src="shared/engine-schedule.js">   (AI-kostnader → Automatiska analyser)
 //   motorn: require('../shared/engine-schedule')       (engine/run.js)
 // Inställningarna sparas i engine_settings (se supabase-engine-settings.sql); utan tabellen
-// gäller standardvärdena nedan. GitHub Actions startar motorn en gång per dygn (06:00 UTC),
-// så tätaste intervallet är varje dag. Ren JS utan beroenden.
+// gäller standardvärdena nedan. GitHub Actions startar motorn 05:17 UTC (plus reservtider
+// 11:47 och 17:23 – jobb som redan körts samma dygn hoppas över), så tätaste intervallet är
+// varje dag. Ren JS utan beroenden.
 
-const ENGINE_CRON_UTC_HOUR = 6;
+const ENGINE_CRON_UTC_HOUR = 5;
+const ENGINE_CRON_UTC_MINUTE = 17; // se .github/workflows/engine.yml
 
 // every: standardintervall i dagar (null = har inget eget intervall). ctx: kontexten i
 // ai_usage – senaste raden där räknas som senaste körning tills motorn sparat en egen.
@@ -63,12 +65,12 @@ function engineJobDue(settings, id, now, fallbackLast) {
 function engineNextRun(settings, id, now, fallbackLast) {
   const st = engineJobDue(settings, id, now, fallbackLast);
   if (st.paused) return null;
-  const at = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), ENGINE_CRON_UTC_HOUR));
+  const at = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), ENGINE_CRON_UTC_HOUR, ENGINE_CRON_UTC_MINUTE));
   if (at <= now) at.setUTCDate(at.getUTCDate() + 1);
   while (!engineJobDue(settings, id, at, fallbackLast).due) at.setUTCDate(at.getUTCDate() + 1);
   return at;
 }
 
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { ENGINE_JOBS, ENGINE_EVERY_OPTIONS, ENGINE_CRON_UTC_HOUR, engineSettingsMerge, engineDayDiff, engineJobDue, engineNextRun };
+  module.exports = { ENGINE_JOBS, ENGINE_EVERY_OPTIONS, ENGINE_CRON_UTC_HOUR, ENGINE_CRON_UTC_MINUTE, engineSettingsMerge, engineDayDiff, engineJobDue, engineNextRun };
 }

@@ -83,3 +83,27 @@ test('nätverksfel i en batch fångas i stället för att kasta', async () => {
   assert.equal(res.failed, 10);
   assert.match(res.firstError, /ECONNRESET/);
 });
+
+// 30 nov 2026: en tom djupanalys gav en rad utan sentiment/summary. Fältet försvann i
+// JSON.stringify och PostgREST avvisade hela batchen (PGRST102 "All object keys must match").
+test('tomt AI-svar ger null-fält, inte saknade fält', () => {
+  const [row] = toSignalRows({ source: 'rss', type: 'news', external_id: '1' }, {}, 'm');
+  assert.ok('sentiment' in row && row.sentiment === null);
+  assert.ok('summary' in row && row.summary === null);
+});
+
+test('rader med olika fält skickas med samma fält (saknade = null)', async () => {
+  let sent = null;
+  const orig = globalThis.fetch;
+  globalThis.fetch = async (_url, opts) => { sent = JSON.parse(opts.body); return { ok: true, status: 201, text: async () => '' }; };
+  try {
+    const res = await upsertSignals([
+      { source: 'rss', external_id: 'a', ticker: '', summary: 'x', sentiment: 'neutral' },
+      { source: 'rss', external_id: 'b', ticker: '', summary: undefined }
+    ]);
+    assert.equal(res.written, 2);
+    const keys = sent.map(r => Object.keys(r).sort().join());
+    assert.equal(keys[0], keys[1]);
+    assert.equal(sent[1].sentiment, null);
+  } finally { globalThis.fetch = orig; }
+});

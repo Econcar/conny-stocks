@@ -54,7 +54,7 @@ Yahoo/Avanza ändrar svarsformat – det är en annan sorts kontroll och görs m
 
 ## Schemalagt (GitHub Actions)
 
-`.github/workflows/engine.yml` kör dagligen 06:00 UTC och kan startas manuellt
+`.github/workflows/engine.yml` kör dagligen 05:17 UTC (med reservtider 11:47 och 17:23 UTC – jobb som redan körts samma dygn hoppas över) och kan startas manuellt
 (Actions → signal-engine → Run workflow, med demo-kryssruta).
 
 Vilka jobb som körs och hur ofta ställs in i appen (AI-kostnader → Automatiska analyser)
