@@ -411,7 +411,7 @@ function analyzeSelected() {
 // matchar filtren, max 150, berikade med ROE, EV/EBITDA och FCF) och vaskar fram exakt
 // `targetCount` bolag givet senaste CIO-analysen. Svaret är maskinläsbart
 // (<triage_result>) och blir kort med knapp vidare till Institutionell djupanalys.
-const SCR_TRIAGE_MODEL = 'claude-sonnet-5';
+// Modell + tankenivå väljs på AI-kostnader → Modeller per analys (aiPick('app-screener')).
 // Tak för bruttolistan: alla bolag som matchar filtren, men högst så här många
 // (~130 tokens och ett nyckeltalsanrop per bolag). Proxyn ger max 50 per sida.
 const SCR_TRIAGE_GROSS = 150;
@@ -713,8 +713,9 @@ Om underlaget:
 <underlag>
 ${JSON.stringify({ cio_directive: cio, gross_list: gross }, null, 1)}
 </underlag>`;
-  const result = await callClaudeStream({ model: SCR_TRIAGE_MODEL, max_tokens: 32000, system: triageSystemPrompt(target),
-    output_config: { effort: 'high' }, messages: [{ role: 'user', content: user }] });
+  const pick = await aiPick('app-screener');
+  const result = await callClaudeStream({ ...pick.request(32000), system: triageSystemPrompt(target),
+    messages: [{ role: 'user', content: user }] });
   if(result.error) return fail('API-fel: ' + escHtml(result.error.message || result.error.type || 'okänt fel'));
 
   const raw = parseTriageResult(result.text);
@@ -727,10 +728,10 @@ ${JSON.stringify({ cio_directive: cio, gross_list: gross }, null, 1)}
     .slice(0, target);
   if(!picks.length) return fail('AI:ns urval matchade inga bolag i bruttolistan. Försök igen.');
 
-  const costMeta = estimateCostText(SCR_TRIAGE_MODEL, result.usage);
-  recordAiUsage('screener_triage', SCR_TRIAGE_MODEL, result.usage);
+  const costMeta = estimateCostText(pick.model, result.usage);
+  recordAiUsage('screener_triage', pick.model, result.usage);
   const note = picks.length < target ? `AI:n levererade ${picks.length} giltiga bolag av ${target} begärda (övriga fanns inte i bruttolistan).` : '';
-  saveAnalysis({ ts: Date.now(), title: `AI-triage: ${picks.length} av ${gross.length} bolag (${filters})`, model: SCR_TRIAGE_MODEL, cost: costMeta,
+  saveAnalysis({ ts: Date.now(), title: `AI-triage: ${picks.length} av ${gross.length} bolag (${filters})`, model: pick.model, cost: costMeta,
     answer: `### AI-triage: ${picks.length} av ${gross.length} bolag\nFilter: ${filters} · ${cio ? `CIO-direktiv: ${cio.source} (${cio.date})` : 'utan CIO-direktiv'}\n\n` +
       picks.map((p, i) => `${i + 1}. **${p.name || p.data.name} (${p.ticker})**, ${p.sector || p.data.sector || '–'} – ${p.justification || ''}`).join('\n') });
   // Urvalet till beslutsloggen (AI:ns träffsäkerhet) – varje kort är en köpkandidat.

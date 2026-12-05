@@ -69,33 +69,11 @@ function appendMsg(role, text, meta) {
   return div;
 }
 
-// Ungefärlig kostnad per anrop utifrån API:ets usage (tokens) + ev. webbsökningar.
-// Priser i USD per 1M tokens (in/ut) – samma som Anthropics prislista. Uppdatera BÅDE
-// denna och PRICES i engine/lib/anthropic.js om Anthropic ändrar pris. Modeller utanför
-// listan räknas med reservpriset ($3/$15) och flaggas som "uppskattat pris".
-// (claude-sonnet-5 har intropris $2/$10 t.o.m. 2026-08-31; vi kör standard $3/$15.)
-const AI_PRICES = {
-  'claude-haiku-4-5': { in: 1, out: 5 },
-  'claude-sonnet-4-6': { in: 3, out: 15 },
-  'claude-sonnet-5': { in: 3, out: 15 },
-  'claude-opus-4-8': { in: 5, out: 25 },
-  'claude-fable-5': { in: 10, out: 50 },
-  // Google Gemini (chatten på Översikt, js/app-chat.js) – Googles prislista. 3.8 Flash
-  // har intropris t.o.m. 2026-12-31; från 2027-01-01 gäller $1,50/$7,50. Cachat
-  // underlag debiteras 0,1× in-priset, samma faktor som räknas för Claude.
-  'gemini-3.8-flash': { in: 0.75, out: 3.75 },
-  'gemini-3.5-flash-lite': { in: 0.30, out: 2.50 }
-};
-const aiPriceKnown = model => !!AI_PRICES[model];
-
-// Läsbara modellnamn för prislistan.
-const AI_MODEL_NAMES = {
-  'claude-haiku-4-5': 'Haiku 4.5',
-  'claude-sonnet-4-6': 'Sonnet 4.6',
-  'claude-sonnet-5': 'Sonnet 5',
-  'claude-opus-4-8': 'Opus 4.8',
-  'claude-fable-5': 'Fable 5'
-};
+// Priser per modell (USD per 1M tokens, in/ut) – ur shared/ai-models.js, som också motorn
+// använder. Ny modell eller nytt pris: ändra där. aiPriceKnown/aiModelName kommer också därifrån.
+const AI_PRICES = Object.fromEntries([...AI_MODELS.map(m => [m.id, { in: m.in, out: m.out }]),
+  ...Object.entries(AI_OTHER_PRICES)]);
+const AI_MODEL_NAMES = Object.fromEntries(AI_MODELS.map(m => [m.id, m.name]));
 
 // Referens-prislista över alla modeller (USD + SEK per 1M tokens).
 function aiPriceTableHtml(){
@@ -114,7 +92,7 @@ function aiPriceTableHtml(){
       <thead><tr><th>Modell</th><th>ID</th><th style="text-align:right">In (USD)</th><th style="text-align:right">Ut (USD)</th><th style="text-align:right">In / Ut (SEK)</th></tr></thead>
       <tbody>${rows}</tbody></table></div>
     <div style="padding:10px 14px;font-size:11px;color:var(--text3)">
-      Cache-läsning debiteras ~0,1× in-priset, cache-skapande ~1,25×. Webbsök ~$0,01 per sökning.
+      Cache-läsning debiteras 0,1× in-priset (Opus 5.5 och Sonnet 5.5 0,05×, Fable 5.2 0,025×), cache-skapande 1,25×. Haiku 5.5 kostar $0,50/$2,50 för prompter över 100 000 tokens. Webbsök ~$0,01 per sökning.
       SEK ≈ USD × ${SEK_PER_USD}. Anthropics och Googles prislistor; uppdateras för hand i koden om den ändras.
     </div>
   </div>`;
@@ -122,13 +100,12 @@ function aiPriceTableHtml(){
 let aiSessionCostUsd = 0;
 function estimateCostText(model, usage){
   if(!usage) return '';
-  const p = AI_PRICES[model] || { in: 3, out: 15 };
   const inTok = usage.input_tokens || 0;
   const outTok = usage.output_tokens || 0;
   const cRead = usage.cache_read_input_tokens || 0;
   const cCreate = usage.cache_creation_input_tokens || 0;
   const searches = (usage.server_tool_use && usage.server_tool_use.web_search_requests) || 0;
-  const usd = (inTok*p.in + cCreate*p.in*1.25 + cRead*p.in*0.1 + outTok*p.out)/1e6 + searches*0.01;
+  const usd = aiCostUsd(model, usage);
   aiSessionCostUsd += usd;
   const parts = [
     `≈ $${usd.toFixed(4)}`,

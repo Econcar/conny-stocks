@@ -9,6 +9,28 @@ Nyast först. Poster som ångrats stryks inte — de får en rad om vad som ersa
 
 ---
 
+### 2026-12-05 · Modell och tankenivå väljs per analys i appen – en gemensam modellkatalog
+
+Varje AI-analys (motorns jobb och appens knappar) har nu en egen modell och tankenivå (effort),
+vald på **AI-kostnader → Modeller per analys** och sparad i `engine_settings` (kolumnerna
+`model`/`effort`). Motorn läser valen vid varje körning. Modeller, priser, vad API:et tillåter per
+modell och rekommendationerna ligger i **`shared/ai-models.js`**. Tidigare fanns tre separata
+pristabeller (appen, motorn, AI-fonderna), och modellerna var inskrivna i koden.
+
+**Varför:** de nyare modellerna (Haiku 5.5, Sonnet 5.5, Opus 5.5, Fable 5.2) är bättre och oftast
+billigare, men olika analyser har olika värde. Nyhetstriagen behöver en billig modell för stor
+volym, medan portföljgenomlysningen bör få den bästa. Det valet är ditt, inte kodens. Samtidigt
+rättades Sonnet 5:s pris till $2/$10. Introduktionspriset blev standardpris, så loggen hade räknat
+50 % för högt sedan september.
+
+**Kostnad:** Opus 5.5, Sonnet 5.5 och Fable 5.2 tillåter inte att ett verktyg tvingas fram
+(`tool_choice: tool`). Där används `auto`, och prompten säger att verktyget alltid ska anropas.
+Ett svar utan verktygsanrop blir ett fel för det dokumentet, inte för hela körningen. Haiku 5.5
+behandlas likadant av försiktighet. Utan omkörd `supabase-engine-settings.sql` kör motorn
+standardmodellerna, och valen sparas bara lokalt (då gäller de bara appens analyser).
+
+---
+
 ### 2026-11-21 · CIO-analysen skrivs för en svensk investerare på Avanza/ISK
 
 CIO-analysen (motorns dagliga och knappen på Översikt, båda via `shared/cio.js`) var skriven ur

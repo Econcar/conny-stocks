@@ -21,9 +21,9 @@ async function runCioAnalysis() {
   const ctx = buildCioContext({ ...market, megatrends, headlines: signals });
   // Icke-strömmande anrop: effort "medium" håller tänkandet (och svarstiden) nere,
   // och 16000 ger gott om rum för tänkande + promemoria (max_tokens gäller båda).
-  const model = process.env.ENGINE_CIO_MODEL || CIO_MODEL;
-  const { text } = await synthesize(cioUserMessage(ctx), {
-    model, system: CIO_SYSTEM_PROMPT, maxTokens: 16000, effort: 'medium', context: 'engine-cio'
+  // Modellen kan bytas i appen (AI-kostnader → Modeller per analys) – spara den som användes.
+  const { text, model } = await synthesize(cioUserMessage(ctx), {
+    model: process.env.ENGINE_CIO_MODEL || CIO_MODEL, system: CIO_SYSTEM_PROMPT, maxTokens: 16000, effort: 'medium', context: 'engine-cio'
   });
   if (!text) throw new Error('tomt svar från modellen');
   await upsertCioAnalysis({ date: ctx.as_of, analysis: text, snapshot: ctx, model });

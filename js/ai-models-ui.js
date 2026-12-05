@@ -1,0 +1,183 @@
+// conny-stocks · Modell och tankenivå (effort) per analys – AI-kostnader → Modeller per analys.
+// Katalogen (modeller, priser, analyser, rekommendationer) ligger i shared/ai-models.js och delas
+// med motorn. Valen sparas i engine_settings (kolumnerna model/effort, supabase-engine-settings.sql)
+// så att motorn läser dem, och alltid även lokalt – appens egna analyser fungerar då utan
+// inloggning och innan SQL:en körts.
+
+const AI_CHOICE_LS = 'ai_model_choices';
+let aiChoiceCache = null; // { choices, cloudCols, tableExists, error, at }
+
+function aiChoicesLocal(){ try { return JSON.parse(localStorage.getItem(AI_CHOICE_LS)) || {}; } catch(e){ return {}; } }
+function aiChoicesLocalSave(map){ try { localStorage.setItem(AI_CHOICE_LS, JSON.stringify(map)); } catch(e){} }
+
+// Molnets val går före de lokala; lokala gäller där molnet saknar val.
+async function aiChoicesLoad(force){
+  if(!force && aiChoiceCache && Date.now() - aiChoiceCache.at < 5 * 60000) return aiChoiceCache;
+  let rows = null, error = null;
+  if(cloudEnabled && sb){
+    try {
+      const r = await sb.from('engine_settings').select('*');
+      if(r.error) error = r.error.message; else rows = r.data || [];
+    } catch(e){ error = e.message; }
+  }
+  const cloudCols = !!(rows && rows.some(r => 'model' in r));
+  const byId = {};
+  for(const [id, v] of Object.entries(aiChoicesLocal())) byId[id] = { id, model: v.model || null, effort: v.effort || null };
+  if(cloudCols) for(const r of rows) if(r.model || r.effort) byId[r.id] = { id: r.id, model: r.model, effort: r.effort };
+  aiChoiceCache = { choices: aiChoicesMerge(Object.values(byId)), cloudCols, tableExists: rows != null, error, at: Date.now() };
+  return aiChoiceCache;
+}
+
+// Modellen + tankenivån för en analys. request(maxTokens) → fält till request-bodyn
+// (model, max_tokens med luft för tänkandet, output_config/thinking efter modellens stöd).
+async function aiPick(id){
+  const a = aiAnalysis(id);
+  let c = null;
+  try { c = (await aiChoicesLoad()).choices[id]; } catch(e){}
+  const model = (c && c.model) || a.model;
+  const effort = c ? c.effort : a.effort;
+  return { model, effort,
+    request: base => ({ model, max_tokens: aiMaxTokens(model, base, effort), ...aiRequestOptions(model, effort) }) };
+}
+
+async function setAiModelChoice(id, patch){
+  const cache = await aiChoicesLoad();
+  const cur = cache.choices[id];
+  const model = patch.model || cur.model;
+  let effort = patch.effort !== undefined ? (patch.effort || null) : cur.effort;
+  if(effort && !aiEffortOptions(model).includes(effort)) effort = null; // nya modellen stöder inte nivån
+  const local = aiChoicesLocal(); local[id] = { model, effort }; aiChoicesLocalSave(local);
+  const a = aiAnalysis(id);
+  if(currentUser && sb && cache.cloudCols){
+    const { error } = await sb.from('engine_settings').upsert({ id, model, effort, updated_at: new Date().toISOString() });
+    if(error) showToast('Kunde inte spara i molnet: ' + error.message);
+  } else if(a.where === 'motor'){
+    showToast('Sparat i den här webbläsaren – motorn ser valet först när det sparas i molnet (se rutan ovanför tabellen).');
+  }
+  await aiChoicesLoad(true);
+  renderAiModels();
+}
+
+async function applyAiModelRecs(){
+  for(const a of AI_ANALYSES) await setAiModelChoice(a.id, { model: a.rec.model, effort: a.rec.effort });
+  showToast('Rekommenderade modeller valda.');
+}
+async function resetAiModelChoices(){
+  for(const a of AI_ANALYSES) await setAiModelChoice(a.id, { model: a.model, effort: a.effort || '' });
+  showToast('Standardmodellerna återställda.');
+}
+
+const aiStars = n => '★'.repeat(n) + '<span style="opacity:0.25">' + '★'.repeat(5 - n) + '</span>';
+const aiEffortText = (model, effort) => {
+  const m = aiModel(model);
+  if(!m || !m.efforts.length) return 'tänker inte';
+  return AI_EFFORT_LABELS[effort || m.defaultEffort] + (effort ? '' : ' (standard)');
+};
+
+// Snittkostnad per körning (motorn: per dag, appen: per anrop) ur kostnadsloggen,
+// omräknad till vald modell. null = inga körningar i perioden.
+function aiRunCostEstimate(a, model){
+  const rows = (typeof aiCostLastRows !== 'undefined' && aiCostLastRows || []).filter(r => r.context === a.ctx);
+  if(!rows.length) return null;
+  const groups = {};
+  rows.forEach((r, i) => { const k = a.where === 'motor' ? String(r.created_at).slice(0, 10) : i; (groups[k] = groups[k] || []).push(r); });
+  const runs = Object.values(groups);
+  // Per rad (Haiku 5.5:s pris beror på promptens längd), sedan snitt per körning. Byte mellan
+  // gammal och ny tokenizer (4.7+ räknar ~30 % fler tokens för samma text) räknas om.
+  const to = aiModel(model);
+  const perRun = rows.reduce((s, r) => {
+    const from = aiModel(r.model);
+    const k = from && to ? (to.newTokenizer ? 1.3 : 1) / (from.newTokenizer ? 1.3 : 1) : 1;
+    return s + aiCostUsd(model, { input_tokens: (r.input_tokens || 0) * k, output_tokens: (r.output_tokens || 0) * k,
+      cache_read_input_tokens: (r.cache_read_tokens || 0) * k, cache_creation_input_tokens: (r.cache_create_tokens || 0) * k,
+      server_tool_use: { web_search_requests: r.web_searches || 0 } });
+  }, 0) / runs.length;
+  const actual = rows.reduce((s, r) => s + (+r.cost_usd || 0), 0) / runs.length;
+  return { usd: perRun, actual, runs: runs.length };
+}
+
+function aiUsd(v){ return v >= 0.1 ? '$' + v.toFixed(2) : v >= 0.01 ? '$' + v.toFixed(3) : '$' + v.toFixed(4); }
+
+async function renderAiModels(){
+  const el = document.getElementById('aicost-models');
+  if(!el) return;
+  let cache;
+  try { cache = await aiChoicesLoad(); } catch(e){ cache = { choices: aiChoicesMerge([]), cloudCols: false, tableExists: false, error: e.message }; }
+  const { choices, cloudCols, tableExists, error } = cache;
+
+  const modelOpts = sel => AI_MODELS.map(m =>
+    `<option value="${m.id}"${m.id === sel ? ' selected' : ''}>${escHtml(m.name)}${m.legacy ? ' (äldre)' : ''} · $${m.in}/$${m.out}</option>`).join('');
+  const effortOpts = (model, sel) => {
+    const m = aiModel(model);
+    if(!m || !m.efforts.length) return '<option value="">Tänker inte</option>';
+    return `<option value=""${sel ? '' : ' selected'}>Standard (${AI_EFFORT_LABELS[m.defaultEffort].toLowerCase()})</option>` +
+      m.efforts.map(e => `<option value="${e}"${e === sel ? ' selected' : ''}>${AI_EFFORT_LABELS[e]}</option>`).join('');
+  };
+
+  const row = a => {
+    const c = choices[a.id];
+    const est = aiRunCostEstimate(a, c.model);
+    const unit = a.where === 'motor' ? '/dag' : '/körning';
+    const cost = est
+      ? `<span title="Snitt av ${est.runs} ${a.where === 'motor' ? 'dagar' : 'körningar'} i vald period, omräknat till ${escHtml(aiModelName(c.model))}. Faktiskt snitt: ${aiUsd(est.actual)}. Tankenivån ändrar mängden utdata, så se det som en grov uppskattning.">≈ ${aiUsd(est.usd)}${unit}</span>`
+      : '<span class="muted" title="Inga körningar i vald period">–</span>';
+    const isRec = c.model === a.rec.model && (c.effort || null) === (a.rec.effort || null);
+    const rec = `<div style="font-size:12px">${escHtml(aiModelName(a.rec.model))} · ${escHtml(aiEffortText(a.rec.model, a.rec.effort).toLowerCase())}${isRec
+      ? ' <span style="color:var(--green)">✓</span>'
+      : ` <span class="card-link" style="float:none;margin-left:4px" onclick="setAiModelChoice('${a.id}',{model:'${a.rec.model}',effort:'${a.rec.effort || ''}'})">använd</span>`}</div>
+      <div style="font-size:11px;color:var(--text3)">${escHtml(a.rec.why)}</div>`;
+    return `<tr data-analysis="${a.id}">
+      <td><div style="font-weight:600">${escHtml(a.label)}</div><div style="font-size:11px;color:var(--text3)">${escHtml(a.desc)}</div></td>
+      <td><select class="filter-input" style="width:auto;max-width:210px" onchange="setAiModelChoice('${a.id}',{model:this.value})">${modelOpts(c.model)}</select></td>
+      <td><select class="filter-input" style="width:auto" onchange="setAiModelChoice('${a.id}',{effort:this.value})"${aiEffortOptions(c.model).length ? '' : ' disabled'}>${effortOpts(c.model, c.effort)}</select></td>
+      <td style="font-size:12px;white-space:nowrap;text-align:right">${cost}</td>
+      <td style="min-width:200px">${rec}</td>
+    </tr>`;
+  };
+  const group = (where, title) => `<tr><td colspan="5" style="font-size:11px;text-transform:uppercase;letter-spacing:0.05em;color:var(--text3);padding-top:14px">${title}</td></tr>` +
+    AI_ANALYSES.filter(a => a.where === where).map(row).join('');
+
+  const notes = [];
+  if(error) notes.push('Kunde inte läsa valen från molnet: ' + escHtml(error) + '. Valen sparas i den här webbläsaren och gäller bara appens analyser.');
+  else if(!tableExists) notes.push('Molnet är inte konfigurerat – valen sparas i den här webbläsaren och gäller bara appens analyser.');
+  else if(!cloudCols) notes.push('Kör <b>supabase-engine-settings.sql</b> igen i Supabase → SQL Editor (den lägger till kolumnerna model och effort). Till dess sparas valen bara i den här webbläsaren, och <b>motorn kör sina standardmodeller</b>.');
+  else if(!currentUser) notes.push('Logga in för att spara valen i molnet. Utan inloggning sparas de i den här webbläsaren, och motorn kör sina standardmodeller.');
+  const note = notes.map(n => `<div class="info-msg" style="margin:10px 0 0">${n}</div>`).join('');
+
+  const guideRows = AI_MODELS.map(m => `<tr${m.legacy ? ' style="opacity:0.7"' : ''}>
+      <td><div style="font-weight:600">${escHtml(m.name)}${m.legacy ? ' <span class="muted" style="font-weight:400;font-size:11px">äldre</span>' : ''}</div>
+        <div style="font-size:11px;color:var(--text3)">${escHtml(m.desc)}</div></td>
+      <td style="white-space:nowrap;color:var(--amber,#f59e0b)">${aiStars(m.quality)}</td>
+      <td style="white-space:nowrap;color:var(--accent,#3b82f6)">${aiStars(m.speed)}</td>
+      <td style="white-space:nowrap;text-align:right;font-family:var(--mono);font-size:12px">$${m.in} / $${m.out}</td>
+      <td style="font-size:12px">${m.efforts.length ? 'Ja' + (m.thinking === 'always' ? ', alltid' : '') : 'Nej'}</td>
+      <td style="font-size:12px">${escHtml(m.bestFor)}</td>
+    </tr>`).join('');
+
+  el.innerHTML = `<div class="card" style="margin:14px 0">
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap">
+      <div style="flex:1;min-width:240px"><div class="card-title" style="margin-bottom:4px">Modeller per analys</div>
+        <div style="font-size:13px">Välj modell och hur hårt den ska tänka för varje analys. Appens analyser använder valet direkt, motorns från nästa körning.</div></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="ghost-btn" onclick="applyAiModelRecs()">✦ Använd alla rekommendationer</button>
+        <button class="ghost-btn" onclick="resetAiModelChoices()">Återställ standard</button>
+      </div>
+    </div>${note}
+    <div class="table-wrap" style="margin-top:12px"><table id="ai-models-table">
+      <thead><tr><th>Analys</th><th>Modell</th><th>Tänkande</th><th style="text-align:right">≈ Kostnad</th><th>Rekommenderat</th></tr></thead>
+      <tbody>${group('motor', 'Motorn – körs automatiskt')}${group('app', 'Appen – när du trycker på knappen')}</tbody></table></div>
+    <div style="font-size:11px;color:var(--text3);margin-top:8px">Kostnaden är snittet i kostnadsloggen för vald period, omräknat till vald modell. AI-fonderna väljer modell per fond, och AI-analys-knappen uppe till höger har en egen lista.</div>
+
+    <details style="margin-top:14px"><summary style="cursor:pointer;font-weight:600">Vilken modell till vad? ▾</summary>
+      <div style="font-size:13px;line-height:1.55;margin:10px 0">
+        <p style="margin:0 0 8px">Modellerna finns i fyra storlekar. <b>Haiku</b> är liten, snabb och billig. <b>Sonnet</b> är mellanmodellen och räcker för det mesta. <b>Opus</b> resonerar djupare till dubbla Sonnet-priset. <b>Fable</b> är den mest kapabla, men den är dyr och långsam. Inom varje storlek är den nyaste versionen bättre, och ofta billigare. De äldre finns kvar för jämförelse.</p>
+        <p style="margin:0 0 8px"><b>Tänkande (effort)</b> styr hur länge modellen resonerar innan den svarar: Låg, Medel, Hög, Extra hög eller Max. Tänkandet debiteras som utdata, så högre nivå betyder längre väntan och högre kostnad. Låg räcker för sortering och korta sammanfattningar. Hög passar analyser som leder till beslut. Extra hög och Max ger sällan märkbart bättre svar för den här sortens analyser och kan ta flera minuter. Standard betyder modellens eget förval: Hög för de flesta, Medel för Opus 5.5 och Haiku 5.5. Haiku 4.5 tänker inte alls.</p>
+        <p style="margin:0">Tumregel: välj modell efter hur viktigt beslutet är och tankenivå efter hur svår frågan är. En dyr modell på ett jobb som körs varje dag kostar mest. Jobb som körs en gång i veckan, som megatrenderna, tål en dyrare modell.</p>
+      </div>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Modell</th><th>Kapacitet</th><th>Fart</th><th style="text-align:right">Pris in / ut</th><th>Tänker</th><th>Bra till</th></tr></thead>
+        <tbody>${guideRows}</tbody></table></div>
+      <div style="font-size:11px;color:var(--text3);margin-top:6px">Priser i USD per miljon tokens (Anthropics prislista, december 2026). Kapacitet och fart är en ungefärlig rangordning, inte mätvärden. Haiku 4.5 och Sonnet 4.6 räknar ungefär 30 % färre tokens för samma text än de nyare modellerna – det är inräknat i kostnadsuppskattningen.</div>
+    </details>
+  </div>`;
+}

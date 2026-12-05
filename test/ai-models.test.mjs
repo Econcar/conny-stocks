@@ -1,0 +1,85 @@
+// Enhetstester för modellkatalogen (shared/ai-models.js – delas av appen och motorn) och
+// motorns modellval per jobb (engine/lib/anthropic.js).
+// Körs med:  node --test test/
+import { test } from 'node:test';
+import assert from 'node:assert';
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
+const require = createRequire(import.meta.url);
+const M = require('../shared/ai-models.js');
+
+const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} ≠ ${b}`);
+
+test('proxyns modellista = katalogen', () => {
+  const src = fs.readFileSync(new URL('../functions/api/models.js', import.meta.url), 'utf8');
+  const allowed = [...src.matchAll(/'(claude-[a-z0-9-]+)'/g)].map(m => m[1]);
+  assert.deepEqual([...new Set(allowed)].sort(), M.AI_MODELS.map(m => m.id).sort());
+});
+
+test('priser: Sonnet 5 $2/$10, billigare cache på Opus 5.5, Haiku 5.5 dyrare över 100k', () => {
+  near(M.aiCostUsd('claude-sonnet-5', { input_tokens: 1e6, output_tokens: 1e6 }), 12);
+  near(M.aiCostUsd('claude-opus-5-5', { cache_read_input_tokens: 1e6 }), 0.2);   // 0,05 × $4
+  near(M.aiCostUsd('claude-fable-5-2', { cache_read_input_tokens: 1e6 }), 0.2);  // 0,025 × $8
+  near(M.aiCostUsd('claude-haiku-5-5', { input_tokens: 50000, output_tokens: 1000 }), (50000 * 0.1 + 1000 * 0.5) / 1e6);
+  near(M.aiCostUsd('claude-haiku-5-5', { input_tokens: 150000, output_tokens: 1000 }), (150000 * 0.5 + 1000 * 2.5) / 1e6);
+  near(M.aiCostUsd('okänd-modell', { input_tokens: 1e6 }), 3);                  // reservpris
+  near(M.aiCostUsd('claude-sonnet-5', { server_tool_use: { web_search_requests: 3 } }), 0.03);
+  assert.equal(M.aiPriceKnown('gemini-3.8-flash'), true);
+});
+
+test('tvingat verktyg bara där API:et tillåter det', () => {
+  assert.deepEqual(M.aiRequestOptions('claude-sonnet-5', null, { forcedTool: 't' }).tool_choice, { type: 'tool', name: 't' });
+  for (const id of ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-fable-5-2', 'claude-haiku-5-5'])
+    assert.deepEqual(M.aiRequestOptions(id, null, { forcedTool: 't' }).tool_choice, { type: 'auto' }, id);
+});
+
+test('effort: bara nivåer modellen tar, tänkande på för äldre modeller utom med tvingat verktyg', () => {
+  assert.deepEqual(M.aiRequestOptions('claude-haiku-4-5', 'high'), {});               // stöder inte effort
+  assert.deepEqual(M.aiRequestOptions('claude-sonnet-4-6', 'xhigh'), {});             // saknar xhigh
+  assert.deepEqual(M.aiRequestOptions('claude-sonnet-5', 'low'), { output_config: { effort: 'low' } });
+  assert.deepEqual(M.aiRequestOptions('claude-opus-4-8', 'high'), { output_config: { effort: 'high' }, thinking: { type: 'adaptive' } });
+  assert.equal(M.aiRequestOptions('claude-opus-4-8', 'high', { forcedTool: 't' }).thinking, undefined);
+});
+
+test('max_tokens får luft för tänkandet', () => {
+  assert.equal(M.aiMaxTokens('claude-haiku-4-5', 800), 800);
+  assert.equal(M.aiMaxTokens('claude-haiku-5-5', 1024), 4096);
+  assert.equal(M.aiMaxTokens('claude-opus-5-5', 1024, 'max'), 16000);
+  assert.equal(M.aiMaxTokens('claude-sonnet-5', 32000, 'high'), 32000);
+  assert.equal(M.aiMaxTokens('claude-sonnet-4-6', 1024), 1024);                       // tänker bara med effort
+});
+
+test('val: standard, eget val, ogiltigt val faller tillbaka', () => {
+  const def = M.aiChoicesMerge(null);
+  assert.deepEqual(def.news, { model: 'claude-haiku-4-5', effort: null, chosen: false });
+  assert.deepEqual(def.cio, { model: 'claude-sonnet-5', effort: 'medium', chosen: false });
+  const c = M.aiChoicesMerge([
+    { id: 'news', model: 'claude-haiku-5-5', effort: 'low' },
+    { id: 'cio', model: 'claude-opus-5-5', effort: null },          // standardnivå för Opus 5.5
+    { id: 'risk', model: 'gpt-9', effort: 'high' },                 // okänd modell
+    { id: 'deep', model: 'claude-sonnet-4-6', effort: 'xhigh' },    // nivån stöds inte
+    { id: 'all', enabled: true }
+  ]);
+  assert.deepEqual(c.news, { model: 'claude-haiku-5-5', effort: 'low', chosen: true });
+  assert.deepEqual(c.cio, { model: 'claude-opus-5-5', effort: null, chosen: true });
+  assert.equal(c.risk.model, 'claude-sonnet-5');
+  assert.deepEqual(c.deep, { model: 'claude-sonnet-4-6', effort: null, chosen: true });
+});
+
+test('varje analys har giltig standard och rekommendation', () => {
+  for (const a of M.AI_ANALYSES) {
+    assert.ok(M.aiModel(a.model), a.id + ' standard');
+    assert.ok(M.aiModel(a.rec.model), a.id + ' rekommendation');
+    if (a.effort) assert.ok(M.aiEffortOptions(a.model).includes(a.effort), a.id + ' effort');
+    if (a.rec.effort) assert.ok(M.aiEffortOptions(a.rec.model).includes(a.rec.effort), a.id + ' rec-effort');
+  }
+});
+
+test('motorn: appens val går före standardmodellen', () => {
+  const { setModelChoices, pickModel } = require('../engine/lib/anthropic.js');
+  assert.deepEqual(pickModel('engine-triage', 'claude-haiku-4-5'), { model: 'claude-haiku-4-5', effort: null });
+  setModelChoices(M.aiChoicesMerge([{ id: 'news', model: 'claude-haiku-5-5', effort: 'low' }]));
+  assert.deepEqual(pickModel('engine-triage', 'claude-haiku-4-5'), { model: 'claude-haiku-5-5', effort: 'low' });
+  assert.deepEqual(pickModel('engine-risk', 'claude-sonnet-5', 'medium'), { model: 'claude-sonnet-5', effort: 'medium' });
+  setModelChoices({});
+});

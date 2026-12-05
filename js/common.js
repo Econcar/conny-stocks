@@ -8,13 +8,8 @@ function escQuote(s) { return String(s).replace(/'/g, "\\'"); }
 
 function escHtml(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
 
-function costUsdOf(model, usage){
-  if(!usage) return 0;
-  const p = AI_PRICES[model] || { in: 3, out: 15 };
-  const inT = usage.input_tokens||0, outT = usage.output_tokens||0, cr = usage.cache_read_input_tokens||0, cc = usage.cache_creation_input_tokens||0;
-  const sr = (usage.server_tool_use && usage.server_tool_use.web_search_requests) || 0;
-  return (inT*p.in + cc*p.in*1.25 + cr*p.in*0.1 + outT*p.out)/1e6 + sr*0.01;
-}
+// Kostnad i USD för ett svar – priserna och uträkningen i shared/ai-models.js (samma som motorn).
+function costUsdOf(model, usage){ return aiCostUsd(model, usage); }
 
 // Loggar ett on-demand-anrop (din nyckel) till ai_usage. Kräver inloggning – RLS
 // tillåter bara skrivning i eget namn. Fire-and-forget, fel sväljs.

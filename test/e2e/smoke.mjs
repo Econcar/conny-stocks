@@ -305,6 +305,44 @@ try {
     assert(r.missing, 'ingen hänvisning till SQL-filen när tabellen saknas');
   });
 
+  await check('modell och tankenivå per analys på AI-kostnader', async () => {
+    // Simulerad engine_settings med kolumnerna model/effort – inget sparas på riktigt.
+    const r = await evaluate(`
+      const realUser = currentUser, realFrom = sb.from;
+      const rows = [{ id: 'all', enabled: true, model: null, effort: null }, { id: 'news', enabled: true, every_days: 1, model: 'claude-haiku-5-5', effort: 'low' }];
+      const saved = [];
+      const row = id => document.querySelector('#ai-models-table tr[data-analysis="' + id + '"]');
+      try {
+        sb.from = t => {
+          if(t === 'engine_settings') return {
+            select: () => Promise.resolve({ data: rows.map(x => ({ ...x })), error: null }),
+            upsert: x => { saved.push(x); const i = rows.findIndex(y => y.id === x.id); if(i >= 0) Object.assign(rows[i], x); else rows.push({ ...x }); return Promise.resolve({ error: null }); } };
+          const q = { select(){ return q; }, gte(){ return q; }, order(){ return q; }, eq(){ return q; },
+            limit(){ return Promise.resolve({ data: [], error: null }); }, range(){ return Promise.resolve({ data: [], error: null }); } };
+          return q;
+        };
+        currentUser = { id: 'test' }; aiChoiceCache = null;
+        await renderAiModels();
+        const before = { count: document.querySelectorAll('#ai-models-table tr[data-analysis]').length,
+          news: row('news').querySelector('select').value, newsEffort: row('news').querySelectorAll('select')[1].value,
+          guide: document.getElementById('aicost-models').textContent.includes('Vilken modell till vad') };
+        await setAiModelChoice('app-cio', { model: 'claude-opus-5-5' });
+        const pick = await aiPick('app-cio'), body = pick.request(32000);
+        await setAiModelChoice('app-cio', { model: 'claude-haiku-4-5' });
+        const haiku = { disabled: row('app-cio').querySelectorAll('select')[1].disabled, body: (await aiPick('app-cio')).request(32000) };
+        return { before, saved: saved[0], pick: { model: pick.model, effort: pick.effort }, body, haiku };
+      } finally {
+        currentUser = realUser; sb.from = realFrom; aiChoiceCache = null;
+        try { localStorage.removeItem(AI_CHOICE_LS); } catch(e){}
+      }`);
+    assert(r.before.count === 10, 'fel antal analyser: ' + r.before.count);
+    assert(r.before.news === 'claude-haiku-5-5' && r.before.newsEffort === 'low', 'sparat val visas inte: ' + JSON.stringify(r.before));
+    assert(r.before.guide, 'modellguiden saknas');
+    assert(r.saved && r.saved.id === 'app-cio' && r.saved.model === 'claude-opus-5-5' && r.saved.effort === 'high', 'valet sparades inte: ' + JSON.stringify(r.saved));
+    assert(r.pick.model === 'claude-opus-5-5' && r.body.output_config.effort === 'high' && r.body.max_tokens === 32000, 'aiPick: ' + JSON.stringify(r));
+    assert(r.haiku.disabled && !r.haiku.body.output_config, 'Haiku 4.5 ska inte få effort: ' + JSON.stringify(r.haiku));
+  });
+
   await check('CIO-kortet visar när du senast körde en egen CIO-analys', async () => {
     const r = await evaluate(`
       const saved = aiAnalyses;
@@ -539,7 +577,9 @@ try {
     const r = await evaluate(`
       const real = { gross: triageGrossList, cio: latestCioDirective, claude: callClaudeStream, key: getApiKey, spark: fetchSparkPrices,
                      dec: recordDecisions, save: saveAnalysis, usage: recordAiUsage, results: screenerResults,
-                     analyses: aiAnalyses, fund: fetchFundamentals, user: currentUser };
+                     analyses: aiAnalyses, fund: fetchFundamentals, user: currentUser, pick: aiPick };
+      // Modellvalet läses annars från Supabase (nätverksanrop mitt i flödet).
+      aiPick = async () => ({ model: 'claude-sonnet-5', effort: 'high', request: n => ({ model: 'claude-sonnet-5', max_tokens: n }) });
       const q = (symbol, pe, mcap) => ({ symbol, shortName: 'Bolag ' + symbol, regularMarketPrice: 100, currency: 'USD', trailingPE: pe, marketCap: mcap * 1e9, market: 'us_market' });
       const quotes = [q('AAA', 10, 50), q('BBB', 20, 40), q('CCC', 30, 30), q('DDD', 40, 20)];
       quotes[2].shortName = 'Foo (Holdings) plc'; // parentes i namnet – den sparade texten ska ändå gå att läsa
@@ -547,7 +587,9 @@ try {
       const tickers = () => [...document.querySelectorAll('#screener-tbody .td-ticker')].map(e => e.textContent.trim().split(' ')[0]);
       try {
         showSection('screener');
+        // Vänta ut flikens riktiga hämtning – annars kan den skriva över testets lista mitt i flödet.
         await new Promise(r => setTimeout(r, 300));
+        for(let i = 0; i < 150 && screenerLoading; i++) await new Promise(r => setTimeout(r, 200));
         triageGrossList = async () => ({ total: 4, quotes, list: quotes.map(x => ({ ticker: x.symbol, name: x.shortName, price: 100, currency: 'USD', pe_ttm: x.trailingPE })) });
         latestCioDirective = async () => null;
         getApiKey = () => 'sk-test';
@@ -583,7 +625,7 @@ try {
         triageGrossList = real.gross; latestCioDirective = real.cio; callClaudeStream = real.claude; getApiKey = real.key;
         fetchSparkPrices = real.spark; recordDecisions = real.dec; saveAnalysis = real.save; recordAiUsage = real.usage;
         screenerResults = real.results; sortCol = 'mcap'; sortDir = 'desc'; triageRankSort = true; closeTriage();
-        aiAnalyses = real.analyses; fetchFundamentals = real.fund; currentUser = real.user;
+        aiAnalyses = real.analyses; fetchFundamentals = real.fund; currentUser = real.user; aiPick = real.pick;
       }`);
     assert(r.before.join() === 'ZZZ,AAA', 'listan ändrades innan knappen trycktes: ' + r.before.join());
     assert(r.only.tickers.join() === 'CCC,AAA', 'visar inte bara valen i AI:ns ordning: ' + r.only.tickers.join());

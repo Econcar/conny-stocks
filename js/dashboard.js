@@ -139,7 +139,7 @@ async function renderCioCard(force) {
       out.innerHTML = '';
       return;
     }
-    const modelShort = a.model ? ' · ' + a.model.replace('claude-', '') : '';
+    const modelShort = a.model ? ' · ' + aiModelName(a.model) : '';
     sub.innerHTML = `Motorns dagliga analys · ${escHtml(a.date + modelShort)}` + cioMineLine();
     out.innerHTML = cioHtml(a.analysis);
   } catch(e) {
@@ -195,16 +195,16 @@ async function runCioNow() {
   }
   status('CIO:n läser av regimen – modellen tänker innan den skriver, det kan ta en minut…');
 
-  const body = { model: CIO_MODEL, max_tokens: 32000, system: CIO_SYSTEM_PROMPT,
-    output_config: { effort: 'high' }, messages: [{ role: 'user', content: cioUserMessage(ctx) }] };
+  const pick = await aiPick('app-cio'); // modell + tankenivå: AI-kostnader → Modeller per analys
+  const body = { ...pick.request(32000), system: CIO_SYSTEM_PROMPT, messages: [{ role: 'user', content: cioUserMessage(ctx) }] };
   const result = await streamMemo(body, { getOut: () => out, live, html: cioHtml });
   if(result.error) return doneBtn('↻ Försök igen');
   const text = result.text;
 
-  const costMeta = estimateCostText(CIO_MODEL, result.usage);
-  recordAiUsage('cio', CIO_MODEL, result.usage);
+  const costMeta = estimateCostText(pick.model, result.usage);
+  recordAiUsage('cio', pick.model, result.usage);
   const ts = Date.now();
-  saveAnalysis({ ts, title: `CIO-analys · taktisk allokering (${ctx.as_of})`, model: CIO_MODEL, answer: text, cost: costMeta });
+  saveAnalysis({ ts, title: `CIO-analys · taktisk allokering (${ctx.as_of})`, model: pick.model, answer: text, cost: costMeta });
   cioMine = { ts, answer: text };
   if(live()) {
     out.innerHTML = cioHtml(text) +

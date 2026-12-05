@@ -1,41 +1,38 @@
 // AI-analyssteget (delat, källoberoende). Tvåstegs-kaskad (spec §6.1):
-//   1. Triage – Haiku 4.5, körs på ALLT.
-//   2. Djupanalys – Sonnet 4.6, bara på materiellt flaggade dokument.
-// Tvingad tool_use ger garanterat parsbar JSON. Prompt caching på den fasta
-// instruktionen (cache_control) → billigt över många dokument.
+//   1. Triage – billig modell, körs på ALLT.
+//   2. Djupanalys – starkare modell, bara på materiellt flaggade dokument.
+// Tvingad tool_use ger garanterat parsbar JSON (modeller som inte tillåter det får
+// tool_choice auto – se aiRequestOptions). Prompt caching på den fasta instruktionen.
+//
+// Modell och tankenivå (effort) per jobb väljs i appen (AI-kostnader → Modeller per analys),
+// sparas i engine_settings och sätts av run.js via setModelChoices(). Ett val där går före
+// standardmodellerna nedan och miljövariablerna.
 
 const { ANALYSIS_TOOL, DEEP_ANALYSIS_TOOL } = require('./schema');
+const { aiCostUsd, aiPriceKnown, aiRequestOptions, aiMaxTokens } = require('../../shared/ai-models');
 const { recordAiUsage } = require('./store');
 
-// USD per 1M tokens (in/ut) – Anthropics prislista. Samma tabell som i index.html;
-// uppdatera BÅDA om Anthropic ändrar pris. Modeller utanför listan flaggas (okänt pris).
-// (claude-sonnet-5 har intropris $2/$10 t.o.m. 2026-08-31; vi kör standard $3/$15.)
-const PRICES = {
-  'claude-haiku-4-5': { in: 1, out: 5 },
-  'claude-sonnet-4-6': { in: 3, out: 15 },
-  'claude-sonnet-5': { in: 3, out: 15 },
-  'claude-opus-4-8': { in: 5, out: 25 },
-  'claude-fable-5': { in: 10, out: 50 }
-};
+// Priser och kostnadsberäkning: shared/ai-models.js (samma som appen).
+const costUsd = aiCostUsd;
 
-// Kostnad i USD för ett svar utifrån usage. Cache-skapande = 1,25×, cache-läsning = 0,1×.
-function costUsd(model, u) {
-  if (!u) return 0;
-  const p = PRICES[model] || { in: 3, out: 15 };
-  const inT = u.input_tokens || 0, outT = u.output_tokens || 0;
-  const cr = u.cache_read_input_tokens || 0, cc = u.cache_creation_input_tokens || 0;
-  const sr = (u.server_tool_use && u.server_tool_use.web_search_requests) || 0;
-  return (inT * p.in + cc * p.in * 1.25 + cr * p.in * 0.1 + outT * p.out) / 1e6 + sr * 0.01;
+// Användarens val per jobb (aiChoicesMerge) och vilket jobb varje ai_usage-context hör till.
+let modelChoices = {};
+function setModelChoices(choices) { modelChoices = choices || {}; }
+const CTX_JOB = { 'engine-triage': 'news', 'engine-deep': 'deep', 'engine-risk': 'risk',
+  'engine-cio': 'cio', 'engine-megatrends': 'megatrends', 'engine-discovery': 'discovery' };
+// → { model, effort }: användarens val om det finns, annars anroparens standard.
+function pickModel(context, model, effort) {
+  const c = modelChoices[CTX_JOB[context]];
+  return c && c.chosen ? { model: c.model, effort: c.effort } : { model, effort: effort || null };
 }
 
 // Varna en gång per okänd modell så att pristabellen kan uppdateras. Kostnaden
 // räknas då med reservpriset ($3/$15) och är alltså en gissning.
 const _warnedModels = new Set();
 function warnUnknownModel(model) {
-  if (!model || PRICES[model] || _warnedModels.has(model)) return;
+  if (!model || aiPriceKnown(model) || _warnedModels.has(model)) return;
   _warnedModels.add(model);
-  console.error(`[ai_usage] okänd modell "${model}" – saknas i PRICES, kostnaden är en uppskattning. ` +
-    'Uppdatera pristabellen i engine/lib/anthropic.js och index.html.');
+  console.error(`[ai_usage] okänd modell "${model}" – saknas i shared/ai-models.js, kostnaden är en uppskattning.`);
 }
 
 // Loggar ett anrop till ai_usage (user_id null = motorn). Fire-and-forget: en
@@ -116,8 +113,11 @@ const DEEP_SYSTEM = [
 ];
 
 // Gemensamt anrop mot Messages API med tvingat tool_use.
-async function runAnalysis(doc, { model, system, tool, maxTokens, context }) {
+async function runAnalysis(doc, opts) {
   assertReady();
+  const { system, tool, context } = opts;
+  const { model, effort } = pickModel(context, opts.model, null);
+  const maxTokens = aiMaxTokens(model, opts.maxTokens, effort);
 
   const hint = doc.hint_tickers.length
     ? `\nKällan tror att dessa tickers berörs: ${doc.hint_tickers.join(', ')}.`
@@ -139,7 +139,7 @@ async function runAnalysis(doc, { model, system, tool, maxTokens, context }) {
       max_tokens: maxTokens,
       system,
       tools: [tool],
-      tool_choice: { type: 'tool', name: tool.name },
+      ...aiRequestOptions(model, effort, { forcedTool: tool.name }),
       messages: [{ role: 'user', content: userText }]
     })
   });
@@ -181,13 +181,12 @@ function varnaOmKapat(context, model, data, maxTokens) {
 
 async function synthesize(prompt, opts = {}) {
   assertReady();
-  const model = opts.model || process.env.ENGINE_RISK_MODEL || DEEP_MODEL;
-  const maxTokens = opts.maxTokens || 1024;
-  const body = { model, max_tokens: maxTokens, messages: [{ role: 'user', content: prompt }] };
-  if (opts.system) body.system = opts.system;
   // effort styr hur djupt modellen tänker (låg/medel/hög). Utan den ligger Sonnet 5
   // på "high", vilket är onödigt djupt för en kort sammanfattning.
-  if (opts.effort) body.output_config = { effort: opts.effort };
+  const { model, effort } = pickModel(opts.context, opts.model || process.env.ENGINE_RISK_MODEL || DEEP_MODEL, opts.effort);
+  const maxTokens = aiMaxTokens(model, opts.maxTokens || 1024, effort);
+  const body = { model, max_tokens: maxTokens, messages: [{ role: 'user', content: prompt }], ...aiRequestOptions(model, effort) };
+  if (opts.system) body.system = opts.system;
   // Strömmande: en lång promemoria (CIO-analysen) tar minuter, och ett icke-strömmande
   // anrop är tyst hela tiden – nätverk/routrar stänger då anslutningen (~60 s, "fetch
   // failed"). Med strömning skickar API:t data (och ping) löpande.
@@ -232,26 +231,27 @@ async function readMessageStream(res) {
 // Generiskt structured-output-anrop: tvingar ett verktyg och returnerar dess input.
 async function extract(prompt, tool, opts = {}) {
   assertReady();
-  const model = opts.model || process.env.ENGINE_DISCOVERY_MODEL || DEEP_MODEL;
+  const { model, effort } = pickModel(opts.context, opts.model || process.env.ENGINE_DISCOVERY_MODEL || DEEP_MODEL, opts.effort);
+  const maxTokens = aiMaxTokens(model, opts.maxTokens || 1024, effort);
   const res = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-api-key': API_KEY, 'anthropic-version': '2023-06-01' },
     body: JSON.stringify({
-      model, max_tokens: opts.maxTokens || 1024,
-      tools: [tool], tool_choice: { type: 'tool', name: tool.name },
+      model, max_tokens: maxTokens,
+      tools: [tool], ...aiRequestOptions(model, effort, { forcedTool: tool.name }),
       messages: [{ role: 'user', content: prompt }]
     })
   });
   if (!res.ok) await apiFailure(model, res);
   const data = await res.json();
   await logUsage(opts.context || 'engine-extract', model, data.usage);
-  varnaOmKapat(opts.context || 'engine-extract', model, data, opts.maxTokens || 1024);
+  varnaOmKapat(opts.context || 'engine-extract', model, data, maxTokens);
   const toolUse = (data.content || []).find(b => b.type === 'tool_use');
   if (!toolUse) throw new Error('Inget tool_use-svar');
   return { input: toolUse.input, model };
 }
 
 module.exports = {
-  analyze, deepAnalyze, synthesize, extract, costUsd, logUsage,
+  analyze, deepAnalyze, synthesize, extract, costUsd, logUsage, setModelChoices, pickModel,
   creditsExhausted, assertReady, apiFailure, BILLING_URL, TRIAGE_MODEL, DEEP_MODEL
 };

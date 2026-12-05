@@ -18,7 +18,8 @@ require('./lib/env'); // ladda engine/.env FÖRST – innan moduler läser proce
 
 const { getSources } = require('./sources');
 const { validateDocument, toSignalRows } = require('./lib/schema');
-const { analyze, deepAnalyze, creditsExhausted, BILLING_URL, TRIAGE_MODEL, DEEP_MODEL } = require('./lib/anthropic');
+const { analyze, deepAnalyze, creditsExhausted, BILLING_URL, TRIAGE_MODEL, DEEP_MODEL, setModelChoices, pickModel } = require('./lib/anthropic');
+const { aiChoicesMerge, aiModelName, AI_EFFORT_LABELS } = require('../shared/ai-models');
 const { upsertSignals, recentExternalIds, recordAiUsage, getEngineSettings, markEngineRun, lastAiUsageAt } = require('./lib/store');
 const { ENGINE_JOBS, engineSettingsMerge, engineJobDue } = require('../shared/engine-schedule');
 
@@ -141,6 +142,13 @@ async function loadSchedule() {
     console.error(`Schema: kunde inte läsas (${err.message}) – standardintervallen gäller.`);
   }
   scheduleSaved = !!rows;
+  // Modell + tankenivå per jobb (AI-kostnader → Modeller per analys). Saknas kolumnerna
+  // model/effort (supabase-engine-settings.sql ej omkörd) gäller standardmodellerna.
+  const choices = aiChoicesMerge(rows);
+  setModelChoices(choices);
+  const picked = Object.entries(choices).filter(([id, c]) => c.chosen && !id.startsWith('app-'))
+    .map(([id, c]) => `${id}=${aiModelName(c.model)}${c.effort ? ' (' + AI_EFFORT_LABELS[c.effort].toLowerCase() + ')' : ''}`);
+  if (picked.length) console.log(`Modeller valda i appen: ${picked.join(', ')}`);
   return engineSettingsMerge(rows);
 }
 
@@ -196,8 +204,11 @@ async function failIfCreditsOut() {
 
 // Nyhetstriagen: källorna → AI-triage (+ djupanalys) → signals.
 async function runNews(args, sources, deepOn) {
-  const deepInfo = deepOn ? `${DEEP_MODEL} vid impact≥${DEEP_THRESHOLD} (max ${DEEP_MAX})` : 'av';
-  console.log(`Motorn startar. Triage: ${TRIAGE_MODEL}. Djupanalys: ${deepInfo}. Källor: ${sources.map((s) => s.id).join(', ')}${args.dry ? ' [DRY]' : ''}`);
+  // Modellerna som faktiskt används (appens val går före standard) – sparas på varje signal.
+  const triageModel = pickModel('engine-triage', TRIAGE_MODEL).model;
+  const deepModel = pickModel('engine-deep', DEEP_MODEL).model;
+  const deepInfo = deepOn ? `${deepModel} vid impact≥${DEEP_THRESHOLD} (max ${DEEP_MAX})` : 'av';
+  console.log(`Motorn startar. Triage: ${triageModel}. Djupanalys: ${deepInfo}. Källor: ${sources.map((s) => s.id).join(', ')}${args.dry ? ' [DRY]' : ''}`);
 
   const allRows = [];
   let docCount = 0;
@@ -242,7 +253,7 @@ async function runNews(args, sources, deepOn) {
       try {
         // Steg 1: triage på allt.
         let analysis = await analyze(doc);
-        let model = TRIAGE_MODEL;
+        let model = triageModel;
 
         // Steg 2: djupanalys om triagen flaggar materiellt (och taket inte nåtts).
         if (deepOn && (analysis.impact_score || 0) >= DEEP_THRESHOLD && deepCount < DEEP_MAX) {
@@ -252,7 +263,7 @@ async function runNews(args, sources, deepOn) {
             // behåll då triagen i stället för att spara en innehållslös rad.
             if (!deep || !deep.summary || !deep.sentiment) throw new Error('tomt svar från modellen');
             analysis = deep;
-            model = DEEP_MODEL;
+            model = deepModel;
             deepCount++;
           } catch (err) {
             console.error(`  ⚠ djupanalys föll för ${doc.external_id}, behåller triage: ${err.message}`);
@@ -262,7 +273,7 @@ async function runNews(args, sources, deepOn) {
         const rows = toSignalRows(doc, analysis, model);
         allRows.push(...rows);
         docCount++;
-        const deep = model === DEEP_MODEL ? ' ⬆djup' : '';
+        const deep = model === deepModel && analysis.analysis ? ' ⬆djup' : '';
         // Logga tickers från raderna, inte från AI-svaret: modellen svarar ibland
         // med något annat än en array och då kastade .join() – efter att raden
         // redan lagts till, så dokumentet bokfördes både som ✓ och som fel.

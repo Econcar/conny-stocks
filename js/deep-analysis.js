@@ -9,7 +9,7 @@
 // nyhetsflöde) och strömmar en investeringspromemoria från Claude direkt under
 // grafen. Resultatet sparas i Sparade analyser och loggas i AI-kostnader.
 // Sonnet 5 – efterträdaren till Sonnet 3.7/3.5, som båda är pensionerade.
-const DEEP_MODEL = 'claude-sonnet-5';
+// Modell + tankenivå väljs på AI-kostnader → Modeller per analys (aiPick('app-deep')).
 const DEEP_SYSTEM_PROMPT = `Du är en ledande global makrostrateg och chefsanalytiker på en fundamental hedgefond. 
 Du genomlyser bolag genom att koppla samman geopolitik, makroregimer och kapitalflöden 
 med bolagets underliggande intjäningsförmåga och kassaflöden.
@@ -426,18 +426,18 @@ async function runDeepAnalysis() {
   }
   status('Analytikern går igenom underlaget – modellen tänker innan den skriver, det kan ta en minut…');
 
-  const body = { model: DEEP_MODEL, max_tokens: 32000, system: DEEP_SYSTEM_PROMPT,
-    output_config: { effort: 'high' }, messages: [{ role: 'user', content: deepUserMessage(ctx) }] };
+  const pick = await aiPick('app-deep');
+  const body = { ...pick.request(32000), system: DEEP_SYSTEM_PROMPT, messages: [{ role: 'user', content: deepUserMessage(ctx) }] };
   const result = await streamMemo(body, { getOut: () => out, live });
   if(result.error) return doneBtn('↻ Försök igen');
   const text = result.text;
 
-  const costMeta = estimateCostText(DEEP_MODEL, result.usage);
-  recordAiUsage('deep_analysis', DEEP_MODEL, result.usage);
+  const costMeta = estimateCostText(pick.model, result.usage);
+  recordAiUsage('deep_analysis', pick.model, result.usage);
   const c = ctx.company;
   const kurs = c.price != null ? `${fmtSekNum(c.price, 2)} ${c.currency || ''}`.trim() : 'kurs okänd';
   const deepTitle = `Institutionell djupanalys: ${name} (${ticker}) @ ${kurs}`;
-  saveAnalysis({ ts: Date.now(), title: deepTitle, model: DEEP_MODEL, answer: text, cost: costMeta });
+  saveAnalysis({ ts: Date.now(), title: deepTitle, model: pick.model, answer: text, cost: costMeta });
   // Rekommendationen till beslutsloggen (AI:ns träffsäkerhet).
   const dec = parseTagJson(text, 'decision');
   if(dec && dec.action) recordDecisions('deep_analysis', deepTitle, [{ ticker, name, action: dec.action, price: c.price, currency: c.currency,

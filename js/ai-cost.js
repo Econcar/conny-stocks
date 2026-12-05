@@ -262,6 +262,7 @@ async function renderAiCost(){
   renderAiCredits();
   renderAiBudget();
   const sched = renderEngineSchedule(); // "Hur ofta" i tabellen läser schemat
+  renderAiModels(); // modell + tankenivå per analys (ai-models-ui.js) – ritas om med kostnaderna nedan
   if(!cloudEnabled || !sb){ el.innerHTML = '<div class="info-msg">Molnet är inte konfigurerat, så kostnadsloggen kan inte läsas.</div>'; return; }
   el.innerHTML = '<div class="info-msg">Hämtar kostnadslogg…</div>';
   try {
@@ -282,12 +283,13 @@ async function renderAiCost(){
 function renderAiCostBody(rows){
   const el = document.getElementById('aicost-body');
   aiCostLastRows = rows;
+  renderAiModels(); // kostnad per körning med vald modell bygger på raderna
   if(!rows.length){ el.innerHTML = '<div class="info-msg" style="margin-bottom:14px">Inga AI-kostnader loggade i perioden ännu. Motorn loggar varje natt; on-demand-analyser loggas när du är inloggad.</div>' + aiPriceTableHtml(); return; }
 
   // Modeller utan känt pris – kostnaden för dem är en uppskattning (reservpris).
   const unknownModels = [...new Set(rows.map(r => r.model).filter(m => m && !aiPriceKnown(m)))];
   const priceNote = unknownModels.length
-    ? `<div class="info-msg" style="background:rgba(245,158,11,0.08);border-color:rgba(245,158,11,0.25);margin-bottom:14px">⚠ Okänd prissättning för <b>${unknownModels.map(escHtml).join(', ')}</b> – kostnaden räknas med reservpriset ($3/$15 per 1M tokens) och kan vara fel. Lägg till modellen i pristabellen (AI_PRICES i js/ai-panel.js och PRICES i engine/lib/anthropic.js).</div>`
+    ? `<div class="info-msg" style="background:rgba(245,158,11,0.08);border-color:rgba(245,158,11,0.25);margin-bottom:14px">⚠ Okänd prissättning för <b>${unknownModels.map(escHtml).join(', ')}</b> – kostnaden räknas med reservpriset ($3/$15 per 1M tokens) och kan vara fel. Lägg till modellen i shared/ai-models.js.</div>`
     : '';
 
   const inTok = r => (r.input_tokens||0) + (r.cache_read_tokens||0) + (r.cache_create_tokens||0);

@@ -180,7 +180,7 @@ async function loadDailyRiskAnalysis() {
       .select('date,analysis,model').order('date', { ascending: false }).limit(1);
     if(error || !data || !data.length) { el.style.display = 'none'; return; }
     const a = data[0];
-    const modelShort = a.model ? ' · ' + a.model.replace('claude-', '').replace(/-\d.*$/, '') : '';
+    const modelShort = a.model ? ' · ' + aiModelName(a.model) : '';
     el.style.display = '';
     el.innerHTML = `<div class="card-title">✦ Dagens AI-sammanvägning <span class="muted" style="text-transform:none;letter-spacing:0;font-weight:400">· ${escHtml(a.date)}${escHtml(modelShort)}</span></div>
       <div style="font-size:13px;line-height:1.65;color:var(--text)">${escHtml(a.analysis).replace(/\n/g, '<br>')}</div>`;
@@ -214,7 +214,7 @@ function trendCompanyRow(c) {
 }
 
 function trendCard(r) {
-  const modelShort = r.model ? ' · ' + r.model.replace('claude-', '').replace(/-\d.*$/, '') : '';
+  const modelShort = r.model ? ' · ' + aiModelName(r.model) : '';
   const companies = Array.isArray(r.companies) ? r.companies : [];
   const compHtml = companies.length ? `
     <div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border)">

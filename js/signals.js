@@ -158,7 +158,7 @@ function signalCard(g) {
     ? g.tickers.map(t => `<span class="ticker-chip" onclick="loadStock('${escQuote(t)}','${escQuote(t)}')">${escHtml(t)}</span>`).join('')
     : `<span class="ticker-chip macro">Makro</span>`;
   const link = g.url ? `<span class="signal-dot">·</span><a href="${escHtml(g.url)}" target="_blank" rel="noopener">Läs mer ↗</a>` : '';
-  const modelShort = g.model ? g.model.replace('claude-', '').replace(/-\d.*$/, '').replace(/^\w/, c => c.toUpperCase()) : '';
+  const modelShort = g.model ? aiModelName(g.model) : '';
   const badge = g.analysis ? `<span class="deep-badge">✦ Djupanalys${modelShort ? ' · ' + escHtml(modelShort) : ''}</span>` : '';
   const deepBlock = g.analysis
     ? `<div class="signal-deep"><b>Fördjupad analys</b>${escHtml(g.analysis)}</div>`

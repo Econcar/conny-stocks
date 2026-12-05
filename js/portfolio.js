@@ -729,7 +729,7 @@ async function renderPortfolioAnalyses(){
 // Sista steget i tratten: en Portfolio Manager som inte tar in rådata själv utan
 // bygger på slutsatserna från de tidigare stegen – senaste CIO-analysen och
 // riskbarometern – och ställer dem mot innehaven (vikt, sektor, valuta, utveckling).
-const PM_MODEL = 'claude-sonnet-5';
+// Modell + tankenivå väljs på AI-kostnader → Modeller per analys (aiPick('app-portfolio')).
 const PM_TITLE_PORTFOLIO = 'Portföljgenomlysning · Min portfölj';
 const PF_ANALYSIS_TITLES = ['Portföljanalys', PM_TITLE_PORTFOLIO]; // visas även i portföljvyn
 const PM_SYSTEM_PROMPT = `Du är Lead Portfolio Manager för en global, absolutavkastande fond. Din uppgift är att
@@ -985,15 +985,15 @@ async function runPortfolioReview(kind, fundId) {
     ? `Portföljförvaltaren stresstestar portföljen mot CIO-direktivet (${escHtml(ctx.cio_directive.source)}, ${ctx.cio_directive.date}) – modellen tänker innan den skriver…`
     : 'Ingen CIO-analys hittades – genomlysningen körs mot riskbarometern. Kör CIO-analysen på Översikt först för ett skarpare direktiv. Modellen tänker…');
 
-  const body = { model: PM_MODEL, max_tokens: 32000, system: PM_SYSTEM_PROMPT,
-    output_config: { effort: 'high' }, messages: [{ role: 'user', content: pmUserMessage(ctx) }] };
+  const pick = await aiPick('app-portfolio');
+  const body = { ...pick.request(32000), system: PM_SYSTEM_PROMPT, messages: [{ role: 'user', content: pmUserMessage(ctx) }] };
   const result = await streamMemo(body, { getOut, live });
   if(result.error) return setBtn(false, '↻ Försök igen');
 
-  const costMeta = estimateCostText(PM_MODEL, result.usage);
-  recordAiUsage('portfolio_review', PM_MODEL, result.usage);
+  const costMeta = estimateCostText(pick.model, result.usage);
+  recordAiUsage('portfolio_review', pick.model, result.usage);
   const title = kind === 'fund' ? `Portföljgenomlysning · ${isModelFund(fund) ? 'Modellportfölj' : 'AI-fond'}: ${fund.name}` : PM_TITLE_PORTFOLIO;
-  saveAnalysis({ ts: Date.now(), title, model: PM_MODEL, answer: result.text, cost: costMeta });
+  saveAnalysis({ ts: Date.now(), title, model: pick.model, answer: result.text, cost: costMeta });
   // Åtgärderna till beslutsloggen (AI:ns träffsäkerhet). Kursen hämtas av recordDecisions,
   // så att den är i samma enhet som kurshistoriken (portföljvyn räknar om pence → pund).
   const decs = parseTagJson(result.text, 'decisions');

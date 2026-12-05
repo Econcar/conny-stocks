@@ -1,7 +1,7 @@
 -- ════════════════════════════════════════════════════════════════
 -- Motorns schema – pausa automatiska analyser och ställ in hur ofta de körs.
 -- Ställs in i appen under AI-kostnader → Automatiska analyser. Motorn (GitHub Actions,
--- dagligen 06:00 UTC) läser tabellen och kör bara de jobb som är på och "dags", och
+-- dagligen 05:17 UTC + reservtider) läser tabellen och kör bara de jobb som är på och "dags", och
 -- noterar last_run_at efter varje lyckad körning. Utan tabellen gäller standardvärdena.
 -- Kör i Supabase → SQL Editor. Går att köra igen – befintliga inställningar ändras inte.
 -- ════════════════════════════════════════════════════════════════
@@ -13,6 +13,13 @@ create table if not exists public.engine_settings (
   last_run_at timestamptz,                             -- senaste lyckade körning (skrivs av motorn)
   updated_at  timestamptz not null default now()
 );
+
+-- Modell och tankenivå (effort) per analys – AI-kostnader → Modeller per analys. Gäller både
+-- motorns jobb (samma id som ovan) och appens analyser (id 'app-cio', 'app-portfolio', …).
+-- null = standardmodellen/modellens egen tankenivå. Katalogen: shared/ai-models.js.
+alter table public.engine_settings add column if not exists model  text;
+alter table public.engine_settings add column if not exists effort text
+  check (effort is null or effort in ('low', 'medium', 'high', 'xhigh', 'max'));
 
 -- Publik läsning; inloggad användare får ändra (enanvändar-app – bara ägaren loggar in).
 -- Motorn skriver med service-nyckeln (kringgår RLS).

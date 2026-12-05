@@ -6,6 +6,7 @@
 
 const { getAIFunds, updateAIFundData } = require('./store');
 const { logUsage, assertReady, apiFailure } = require('./anthropic');
+const { aiCostUsd, aiRequestOptions, aiMaxTokens } = require('../../shared/ai-models');
 
 const API_KEY = process.env.ANTHROPIC_API_KEY;
 const UA = 'Mozilla/5.0 (compatible; conny-stocks-engine)';
@@ -14,20 +15,8 @@ const FX_SYMBOL = { USD:'SEK=X', EUR:'EURSEK=X', GBP:'GBPSEK=X', DKK:'DKKSEK=X',
   NOK:'NOKSEK=X', CAD:'CADSEK=X', CHF:'CHFSEK=X', JPY:'JPYSEK=X', PLN:'PLNSEK=X',
   ZAR:'ZARSEK=X', ILS:'ILSSEK=X', HKD:'HKDSEK=X', AUD:'AUDSEK=X' };
 
-// Priser (USD per 1M tokens, in/ut) för kostnadsberäkning per omvärdering.
-const AI_PRICES = {
-  'claude-haiku-4-5': { in: 1, out: 5 }, 'claude-sonnet-4-6': { in: 3, out: 15 },
-  'claude-sonnet-5': { in: 3, out: 15 },
-  'claude-opus-4-8': { in: 5, out: 25 }, 'claude-fable-5': { in: 10, out: 50 }
-};
-function costUsdOf(model, usage) {
-  if (!usage) return 0;
-  const p = AI_PRICES[model] || { in: 3, out: 15 };
-  const inT = usage.input_tokens || 0, outT = usage.output_tokens || 0;
-  const cr = usage.cache_read_input_tokens || 0, cc = usage.cache_creation_input_tokens || 0;
-  const sr = (usage.server_tool_use && usage.server_tool_use.web_search_requests) || 0;
-  return (inT * p.in + cc * p.in * 1.25 + cr * p.in * 0.1 + outT * p.out) / 1e6 + sr * 0.01;
-}
+// Kostnad per omvärdering – priserna ligger i shared/ai-models.js (samma som appen).
+const costUsdOf = aiCostUsd;
 
 function normPriceCurrency(cur) {
   const c = (cur || '').trim();
@@ -167,12 +156,12 @@ function fundValue(f, q, fx) {
 
 async function aiTool(model, system, userText, tool, web) {
   assertReady();
-  const body = { model, max_tokens: 3000, system, tools: [tool], messages: [{ role: 'user', content: userText }] };
+  const body = { model, max_tokens: aiMaxTokens(model, 3000), system, tools: [tool], messages: [{ role: 'user', content: userText }] };
   if (web) {
     const st = /haiku/.test(model) ? 'web_search_20250305' : 'web_search_20260209';
     body.tools.push({ type: st, name: 'web_search', max_uses: 5 });
     body.tool_choice = { type: 'auto' };
-  } else body.tool_choice = { type: 'tool', name: tool.name };
+  } else Object.assign(body, aiRequestOptions(model, null, { forcedTool: tool.name })); // auto där tvingat verktyg inte stöds
   const res = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-api-key': API_KEY, 'anthropic-version': '2023-06-01' },

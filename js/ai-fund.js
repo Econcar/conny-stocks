@@ -46,12 +46,12 @@ async function pullAIFundsCloud(){ if(!sb || !currentUser) return null; try { co
 async function aiToolCall(model, system, userText, tool, web){
   if(!getApiKey()) throw new Error('Ingen API-nyckel angiven.');
   if(!(await aiBudgetGate())) throw new Error(AI_BUDGET_STOP);
-  const body = { model, max_tokens: 3000, system, messages: [{ role: 'user', content: userText }], tools: [tool] };
+  const body = { model, max_tokens: aiMaxTokens(model, 3000), system, messages: [{ role: 'user', content: userText }], tools: [tool] };
   if(web){
     const st = /haiku/.test(model) ? 'web_search_20250305' : 'web_search_20260209';
     body.tools.push({ type: st, name: 'web_search', max_uses: 3 });
     body.tool_choice = { type: 'auto' };
-  } else body.tool_choice = { type: 'tool', name: tool.name };
+  } else Object.assign(body, aiRequestOptions(model, null, { forcedTool: tool.name })); // auto där tvingat verktyg inte stöds
   const r = await fetch('/api/claude', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-api-key': getApiKey() }, body: JSON.stringify(body) });
   const rawText = await r.text();
   let data;
@@ -168,8 +168,8 @@ async function indexReturnSince(sym, sinceMs){
 function modelOptionsHtml(sel){
   let vals = []; const el = document.getElementById('model-select');
   if(el && el.options.length) vals = [...el.options].map(o => o.value);
-  if(!vals.length) vals = ['claude-haiku-4-5','claude-sonnet-4-6','claude-sonnet-5','claude-opus-4-8','claude-fable-5'];
-  return vals.map(v => `<option value="${v}"${v===sel?' selected':''}>${v.replace('claude-','')}</option>`).join('');
+  if(!vals.length) vals = AI_MODELS.map(m => m.id);
+  return vals.map(v => `<option value="${v}"${v===sel?' selected':''}>${escHtml(aiModelName(v))}</option>`).join('');
 }
 
 function openFund(id){ currentFundView = id; renderAIFund(); }
@@ -186,7 +186,7 @@ function renderFundList(view){
   const cards = aiFunds.filter(f => !isModelFund(f)).map(f => `
     <div class="pf-card" style="cursor:pointer;margin-bottom:10px" onclick="openFund('${escQuote(f.id)}')">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:10px">
-        <div><div style="font-weight:600">${escHtml(f.name)}</div><div style="font-size:11px;color:var(--text3)">${escHtml(f.model.replace('claude-',''))} · ${f.holdings.length} innehav · start ${fmtSekNum(f.startValueSek,0)} kr · ${new Date(f.createdAt).toLocaleDateString('sv-SE')}</div></div>
+        <div><div style="font-weight:600">${escHtml(f.name)}</div><div style="font-size:11px;color:var(--text3)">${escHtml(aiModelName(f.model))} · ${f.holdings.length} innehav · start ${fmtSekNum(f.startValueSek,0)} kr · ${new Date(f.createdAt).toLocaleDateString('sv-SE')}</div></div>
         <div style="color:var(--text3);font-size:18px">›</div>
       </div>
     </div>`).join('');
@@ -283,7 +283,7 @@ async function renderFundDetail(f, view){
   view.innerHTML = `
     <div style="margin-bottom:12px"><button class="ghost-btn" onclick="${model ? 'backToModelList()' : 'backToFundList()'}">← ${model ? 'Alla modellportföljer' : 'Alla AI-fonder'}</button></div>
     <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px">
-      <div><div style="font-size:18px;font-weight:600">${escHtml(f.name)}</div><div style="font-size:12px;color:var(--text3)">${model ? 'Egen modellportfölj (fiktiv)' : escHtml(f.model.replace('claude-','')) + ' · ' + (f.web?'webbsök på':'utan webbsök')} · skapad ${created}${f.lastReevalAt ? ' · omvärderad ' + new Date(f.lastReevalAt).toLocaleDateString('sv-SE') : ''}</div></div>
+      <div><div style="font-size:18px;font-weight:600">${escHtml(f.name)}</div><div style="font-size:12px;color:var(--text3)">${model ? 'Egen modellportfölj (fiktiv)' : escHtml(aiModelName(f.model)) + ' · ' + (f.web?'webbsök på':'utan webbsök')} · skapad ${created}${f.lastReevalAt ? ' · omvärderad ' + new Date(f.lastReevalAt).toLocaleDateString('sv-SE') : ''}</div></div>
       <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="action-btn" id="aif-review-btn" onclick="runPortfolioReview('fund','${fid}')" title="Portfolio Manager: stresstestar fonden mot senaste CIO-analysen och riskbarometern">✦ Kör Portföljgenomlysning</button>${model ? '' : `<button class="action-btn" id="aif-reeval-btn" onclick="reevalAIFund('${fid}')">↻ Låt AI omvärdera</button>`}<button class="ghost-btn" onclick="deleteAIFund('${escQuote(f.id)}')">Ta bort</button></div>
     </div>
     ${model ? '' : `<div class="pf-card" style="display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin-bottom:14px">
