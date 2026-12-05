@@ -18,6 +18,12 @@ on:
         type: boolean
         default: false
 
+# contents: checkout · issues: modellkollen skapar ett ärende när Anthropic släppt en ny modell
+# (engine/lib/models-check.js) – du får mejl från GitHub.
+permissions:
+  contents: read
+  issues: write
+
 jobs:
   run:
     runs-on: ubuntu-latest
@@ -31,5 +37,6 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }} # modellkollens ärenden
         run: |
           node engine/run.js ${{ (github.event_name == 'workflow_dispatch' && inputs.demo) && '--demo' || '' }}

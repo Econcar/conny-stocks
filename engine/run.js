@@ -30,11 +30,12 @@ const DEEP_THRESHOLD = Number(process.env.ENGINE_DEEP_THRESHOLD || 0.6);
 const DEEP_MAX = Number(process.env.ENGINE_DEEP_MAX || 10);
 
 function parseArgs(argv) {
-  const args = { demo: false, dry: false, source: null, riskOnly: false, trendsOnly: false, discover: false, fundsOnly: false, earningsOnly: false, cioOnly: false };
+  const args = { demo: false, dry: false, source: null, riskOnly: false, trendsOnly: false, discover: false, fundsOnly: false, earningsOnly: false, cioOnly: false, modelsOnly: false };
   for (const a of argv.slice(2)) {
     if (a === '--demo') args.demo = true;
     else if (a === '--dry') args.dry = true;
     else if (a === '--cio-only') args.cioOnly = true;
+    else if (a === '--models-only') args.modelsOnly = true;
     else if (a === '--earnings-only') args.earningsOnly = true;
     else if (a === '--risk-only') args.riskOnly = true;
     else if (a === '--trends-only') args.trendsOnly = true;
@@ -129,7 +130,19 @@ async function runWeeklyTrends() {
 }
 
 // ── Schemat ──────────────────────────────────────────────────────────────────
+let modelChoicesNow = null; // senast lästa modellval – modellkollen ser vilka modeller som används
 let scheduleSaved = false; // finns engine_settings? Annars sparas inga körtider.
+
+// Modellkollen (engine/lib/models-check.js): nya/försvunna Claude-modeller → GitHub-ärende +
+// rutan på AI-kostnader. Kostar inget och får aldrig fälla körningen.
+async function modelCheck() {
+  try {
+    const { runModelCheck } = require('./lib/models-check');
+    await runModelCheck(modelChoicesNow);
+  } catch (err) {
+    console.error(`Modellkollen misslyckades: ${err.message}`);
+  }
+}
 
 // Läser appens inställningar. Går det inte gäller standardintervallen – motorn ska hellre
 // köra som vanligt än stå still för att schemat inte gick att läsa.
@@ -146,6 +159,7 @@ async function loadSchedule() {
   // model/effort (supabase-engine-settings.sql ej omkörd) gäller standardmodellerna.
   const choices = aiChoicesMerge(rows);
   setModelChoices(choices);
+  modelChoicesNow = choices;
   const picked = Object.entries(choices).filter(([id, c]) => c.chosen && !id.startsWith('app-'))
     .map(([id, c]) => `${id}=${aiModelName(c.model)}${c.effort ? ' (' + AI_EFFORT_LABELS[c.effort].toLowerCase() + ')' : ''}`);
   if (picked.length) console.log(`Modeller valda i appen: ${picked.join(', ')}`);
@@ -317,6 +331,7 @@ async function main() {
   if (args.trendsOnly) return runOnly('megatrends', 'megatrend-analysen', runWeeklyTrends);
   if (args.discover) return runOnly('discovery', 'trendspaningen', runDiscovery);
   if (args.cioOnly) return runOnly('cio', 'CIO-analysen', runDailyCio);
+  if (args.modelsOnly) { await loadSchedule(); return modelCheck(); }
   if (args.fundsOnly) return runOnly('aifunds', 'AI-fond-omvärderingen', runDailyAIFunds);
   if (args.earningsOnly) {
     // --dry: rör inte Supabase (inget schema att läsa eller skriva).
@@ -338,6 +353,7 @@ async function main() {
   // --dry/--demo/--source är uttryckliga provkörningar av nyhetsflödet – de körs oavsett schema.
   const forcedNews = args.dry || args.demo || !!args.source;
   const settings = args.dry ? engineSettingsMerge([]) : await loadSchedule();
+  if (!args.dry) await modelCheck(); // gratis – körs även när motorn är pausad
   if (!settings.all.enabled && !forcedNews) {
     console.log('Motorn är pausad i appen (AI-kostnader → Automatiska analyser) – inget körs i dag.');
     return;

@@ -55,7 +55,7 @@ async function setAiModelChoice(id, patch){
     showToast('Sparat i den här webbläsaren – motorn ser valet först när det sparas i molnet (se rutan ovanför tabellen).');
   }
   await aiChoicesLoad(true);
-  renderAiModels();
+  await renderAiModels();
 }
 
 async function applyAiModelRecs(){
@@ -96,13 +96,52 @@ function aiRunCostEstimate(a, model){
   return { usd: perRun, actual, runs: runs.length };
 }
 
+// Modellkollen (motorn, engine/lib/models-check.js): nya och försvunna Claude-modeller.
+const AI_MODEL_ISSUES_URL = 'https://github.com/Econcar/conny-stocks/issues';
+async function aiModelCheckLoad(){
+  if(!cloudEnabled || !sb) return null;
+  try {
+    const r = await sb.from('ai_model_check').select('*').eq('id', 'latest').limit(1);
+    if(r.error) return /PGRST205|42P01|ai_model_check/.test((r.error.code || '') + (r.error.message || '')) ? { tableMissing: true } : null;
+    return (r.data && r.data[0]) || null;
+  } catch(e){ return null; }
+}
+
+function aiModelCheckHtml(check){
+  if(!check) return '';
+  if(check.tableMissing) return '<div style="font-size:11px;color:var(--text3);margin-top:8px">Modellkollen: kör <b>supabase-model-check.sql</b> i Supabase för att se här när Anthropic släppt nya modeller.</div>';
+  const r = check.result || {};
+  const when = check.checked_at ? fmtWhen(check.checked_at) : '';
+  const link = id => {
+    const u = r.issues && r.issues[id];
+    return `<a href="${/^https:\/\//.test(u || '') ? u : AI_MODEL_ISSUES_URL + '?q=' + encodeURIComponent(id)}" target="_blank" rel="noopener">ärende ↗</a>`;
+  };
+  const out = [];
+  const fresh = r.new_models || [];
+  if(fresh.length) out.push(`<div class="info-msg" style="margin:10px 0 0;background:rgba(245,158,11,0.08);border-color:rgba(245,158,11,0.3)">
+    <b>✦ Ny${fresh.length > 1 ? 'a' : ''} Claude-modell${fresh.length > 1 ? 'er' : ''} som inte finns i appen än:</b>
+    <ul style="margin:6px 0 4px 18px;padding:0">${fresh.map(m => `<li><b>${escHtml(m.name)}</b> <span class="muted" style="font-family:var(--mono);font-size:11px">${escHtml(m.base_id || m.id)}</span>
+      · släppt ${escHtml(m.released || '?')} · tänkande ${escHtml((m.caps && m.caps.thinking) || '?')}${m.caps && m.caps.efforts && m.caps.efforts.length ? ' · effort ' + escHtml(m.caps.efforts.join('/')) : ''} · ${link(m.base_id || m.id)}</li>`).join('')}</ul>
+    <span style="font-size:12px">Be Claude Code lägga in modellen (pris, beskrivning och rekommendation) – sedan går den att välja här.</span></div>`);
+  const used = (r.missing || []).filter(m => m.used_by && m.used_by.length);
+  if(used.length) out.push(`<div class="info-msg" style="margin:10px 0 0;background:rgba(239,68,68,0.08);border-color:rgba(239,68,68,0.3);color:var(--red)">
+    <b>⚠ Modell borta hos Anthropic men används fortfarande:</b> ${used.map(m => `${escHtml(m.name)} (${escHtml(m.used_by.join(', '))}) · ${link(m.id)}`).join('; ')}. Byt modell nedan – anropen kommer att misslyckas.</div>`);
+  const unused = (r.missing || []).filter(m => !m.used_by || !m.used_by.length);
+  const tail = [`Modellkollen ${escHtml(when)}: ${r.api_count || '?'} modeller hos Anthropic${fresh.length ? '' : ', inga nya'}.`];
+  if(unused.length) tail.push(`Finns inte längre hos Anthropic (används inte): ${unused.map(m => escHtml(m.name)).join(', ')}.`);
+  out.push(`<div style="font-size:11px;color:var(--text3);margin-top:8px">${tail.join(' ')}</div>`);
+  return out.join('');
+}
+
 function aiUsd(v){ return v >= 0.1 ? '$' + v.toFixed(2) : v >= 0.01 ? '$' + v.toFixed(3) : '$' + v.toFixed(4); }
 
 async function renderAiModels(){
   const el = document.getElementById('aicost-models');
   if(!el) return;
   let cache;
+  const checkP = aiModelCheckLoad();
   try { cache = await aiChoicesLoad(); } catch(e){ cache = { choices: aiChoicesMerge([]), cloudCols: false, tableExists: false, error: e.message }; }
+  const check = await checkP;
   const { choices, cloudCols, tableExists, error } = cache;
 
   const modelOpts = sel => AI_MODELS.map(m =>
@@ -162,7 +201,7 @@ async function renderAiModels(){
         <button class="ghost-btn" onclick="applyAiModelRecs()">✦ Använd alla rekommendationer</button>
         <button class="ghost-btn" onclick="resetAiModelChoices()">Återställ standard</button>
       </div>
-    </div>${note}
+    </div>${note}<div id="ai-model-check">${aiModelCheckHtml(check)}</div>
     <div class="table-wrap" style="margin-top:12px"><table id="ai-models-table">
       <thead><tr><th>Analys</th><th>Modell</th><th>Tänkande</th><th style="text-align:right">≈ Kostnad</th><th>Rekommenderat</th></tr></thead>
       <tbody>${group('motor', 'Motorn – körs automatiskt')}${group('app', 'Appen – när du trycker på knappen')}</tbody></table></div>

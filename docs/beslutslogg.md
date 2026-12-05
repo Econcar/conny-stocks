@@ -9,6 +9,24 @@ Nyast först. Poster som ångrats stryks inte — de får en rad om vad som ersa
 
 ---
 
+### 2026-12-05 · Modellkollen larmar via GitHub-ärenden när Anthropic släpper eller tar bort modeller
+
+Vid varje körning hämtar motorn Anthropics modellista (`GET /v1/models`, gratis) och jämför den
+med `shared/ai-models.js` (`engine/lib/models-check.js`). En ny modell, alltså en modell som
+saknas i katalogen och är nyare än katalogens nyaste, ger ett GitHub-ärende. Det ger dig ett mejl.
+Samma sak händer om en modell som någon analys använder har försvunnit. Resultatet sparas i
+`ai_model_check` och visas på AI-kostnader.
+
+**Varför ärenden och inte automatisk inläggning:** en ny modell behöver pris, beteende i API:et
+(till exempel om den tillåter tvingat verktyg) och en bedömning av vad den passar till. Det kräver
+omdöme. Ärendet innehåller allt som behövs för att lägga in den för hand.
+
+**Kostnad:** workflowet har fått `issues: write`. Repot är publikt, så ärendena syns för alla (bara
+modellnamn). Priser ingår inte, eftersom modell-API:et saknar dem. En kontroll mot prissidan är
+uppskjuten.
+
+---
+
 ### 2026-12-05 · Modell och tankenivå väljs per analys i appen – en gemensam modellkatalog
 
 Varje AI-analys (motorns jobb och appens knappar) har nu en egen modell och tankenivå (effort),

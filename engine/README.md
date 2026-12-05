@@ -124,3 +124,9 @@ Lägg in dessa som **repo-secrets** (Settings → Secrets and variables → Acti
   `../supabase-themes.sql`, seedat med 5 st). Motorn spanar **veckovis** (enligt schemat, se ovan) efter
   nya framväxande teman (`lib/discovery.js`) och sparar dem som `status='suggested'` – du
   aktiverar dem i appen. Kör enbart spaningen med `node engine/run.js --discover`.
+
+## Modellkollen
+
+Varje körning jämför Anthropics modellista med `shared/ai-models.js` (`lib/models-check.js`, gratis).
+Nya modeller och försvunna modeller som används ger ett GitHub-ärende (`GITHUB_TOKEN`, `issues: write`) och
+visas på AI-kostnader (tabellen `ai_model_check`, `supabase-model-check.sql`). Kör bara kollen: `node engine/run.js --models-only`.
