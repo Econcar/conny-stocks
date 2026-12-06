@@ -126,8 +126,22 @@ function aiModelCheckHtml(check){
   const used = (r.missing || []).filter(m => m.used_by && m.used_by.length);
   if(used.length) out.push(`<div class="info-msg" style="margin:10px 0 0;background:rgba(239,68,68,0.08);border-color:rgba(239,68,68,0.3);color:var(--red)">
     <b>⚠ Modell borta hos Anthropic men används fortfarande:</b> ${used.map(m => `${escHtml(m.name)} (${escHtml(m.used_by.join(', '))}) · ${link(m.id)}`).join('; ')}. Byt modell nedan – anropen kommer att misslyckas.</div>`);
+  // Priskontrollen (engine/lib/price-check.js): appens priser mot Anthropics prissida.
+  const pr = r.prices || null;
+  const fv = (f, v) => f === 'cacheRead' ? v + '×' : '$' + v;
+  const fieldSv = { in: 'in', out: 'ut', cacheRead: 'cache-läsning', 'long.in': 'in >100k', 'long.out': 'ut >100k' };
+  if(pr && pr.diffs && pr.diffs.length){
+    const byModel = {};
+    pr.diffs.forEach(d => (byModel[d.name] = byModel[d.name] || []).push(d));
+    out.push(`<div class="info-msg" style="margin:10px 0 0;background:rgba(245,158,11,0.08);border-color:rgba(245,158,11,0.3)">
+      <b>$ Anthropic har ändrat priser som appen räknar med:</b>
+      <ul style="margin:6px 0 4px 18px;padding:0">${Object.entries(byModel).map(([name, ds]) => `<li><b>${escHtml(name)}</b>: ${ds.map(d =>
+        `${escHtml(fieldSv[d.field] || d.field)} ${escHtml(fv(d.field, d.catalog))} → <b>${escHtml(fv(d.field, d.page))}</b>`).join(', ')} · ${link(ds[0].id)}</li>`).join('')}</ul>
+      <span style="font-size:12px">Kostnaderna i loggen räknas med appens pris tills Claude Code uppdaterat katalogen.</span></div>`);
+  }
   const unused = (r.missing || []).filter(m => !m.used_by || !m.used_by.length);
   const tail = [`Modellkollen ${escHtml(when)}: ${r.api_count || '?'} modeller hos Anthropic${fresh.length ? '' : ', inga nya'}.`];
+  if(pr) tail.push(pr.error ? `Priskontrollen: ${escHtml(pr.error)}.` : pr.diffs && !pr.diffs.length ? `Priserna stämmer med Anthropics prislista (${pr.checked} modeller).` : '');
   if(unused.length) tail.push(`Finns inte längre hos Anthropic (används inte): ${unused.map(m => escHtml(m.name)).join(', ')}.`);
   out.push(`<div style="font-size:11px;color:var(--text3);margin-top:8px">${tail.join(' ')}</div>`);
   return out.join('');

@@ -471,17 +471,21 @@ async function translateDesc(ticker) {
   const el = document.getElementById('d-description');
   el.innerHTML = `<div class="muted" style="font-size:12px">Översätter…</div>`;
   try {
+    if(!(await aiBudgetGate())) throw new Error(AI_BUDGET_STOP);
+    const pick = await aiPick('app-translate'); // modell + tankenivå: AI-kostnader → Modeller per analys
     const r = await fetch('/api/claude', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-api-key': getApiKey() },
       body: JSON.stringify({
-        model: 'claude-haiku-4-5', max_tokens: 800,
+        ...pick.request(800),
         messages: [{ role: 'user', content: `Översätt följande bolagsbeskrivning till svenska. Behåll alla fakta exakt – hitta inte på något och lägg inte till något. Svara ENDAST med den svenska översättningen:\n\n${raw}` }]
       })
     });
     const j = await r.json();
-    const sv = j.content && j.content[0] && j.content[0].text && j.content[0].text.trim();
+    // Textblocket – modeller som tänker (Haiku 5.5 m.fl.) lägger ett tankeblock först.
+    const sv = Array.isArray(j.content) ? j.content.filter(b => b.type === 'text').map(b => b.text).join('').trim() : '';
     if(!sv) throw new Error('tomt svar');
+    recordAiUsage('translate', pick.model, j.usage);
     try { localStorage.setItem('descsv_' + ticker, sv); } catch(e){}
     el.innerHTML = formatDescription(sv);
     const tr = document.getElementById('d-desc-translate'); if(tr) tr.innerHTML = '';

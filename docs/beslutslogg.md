@@ -9,6 +9,22 @@ Nyast först. Poster som ångrats stryks inte — de får en rad om vad som ersa
 
 ---
 
+### 2026-12-06 · Supabase startar motorn på exakt tid, priskontroll mot Anthropics prissida
+
+**Starttid:** GitHubs schemaläggning startade 05:17-körningen 9–13 timmar sent. Nu startar Supabase
+(`pg_cron` + `pg_net`, `supabase-engine-cron.sql`) workflowet 05:17 UTC via GitHubs API. En
+fine-grained token med bara Actions-behörighet ligger krypterad i Supabase Vault. GitHubs egna
+tider ligger kvar som reserv. Valt framför cron-job.org för att slippa ett nytt konto och en
+token hos en tredje part. **Kostnad:** tokenen går ut (högst ett år). Då faller motorn tillbaka på
+GitHubs sena tider tills SQL:en körs igen med en ny token.
+
+**Priskontroll:** modellkollen läser nu också `pricing.md` (Markdown-versionen av prissidan) och
+jämför in-, ut- och cachepriser samt Haiku 5.5:s pris för långa prompter med `shared/ai-models.js`.
+En skillnad ger ett ärende per modell och prisnivå. En sida som inte går att tolka ger ett eget
+ärende i stället för påhittade skillnader. Kolumnerna hittas via rubrikerna, inte via sin position.
+
+---
+
 ### 2026-12-06 · Reddit stängs av som källa, Yahoos RSS byts mot rubrikflödet
 
 **Reddit:** `/r/<forum>/new.rss` har gett 404 på alla tre forumen i varje körning sedan

@@ -161,6 +161,9 @@ const AI_ANALYSES = [
   { id: 'app-deep',   where: 'app',   label: 'Institutionell djupanalys', ctx: 'deep_analysis', model: 'claude-sonnet-5', effort: 'high',
     desc: 'Djupanalysen av ett enskilt bolag.',
     rec: { model: 'claude-opus-5-5', effort: 'high', why: 'Ett köpbeslut i taget – värt den djupare modellen.' } },
+  { id: 'app-translate', where: 'app', label: 'Översättning', ctx: 'translate', model: 'claude-haiku-4-5', effort: null,
+    desc: '🌐 Översätt till svenska – bolagsbeskrivningen på aktiesidan.',
+    rec: { model: 'claude-haiku-5-5', effort: 'low', why: 'Enkel uppgift – tio gånger billigare än Haiku 4.5.' } },
 ];
 
 function aiAnalysis(id) { return AI_ANALYSES.find(a => a.id === id) || null; }

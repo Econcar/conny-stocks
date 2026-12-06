@@ -319,7 +319,8 @@ try {
             upsert: x => { saved.push(x); const i = rows.findIndex(y => y.id === x.id); if(i >= 0) Object.assign(rows[i], x); else rows.push({ ...x }); return Promise.resolve({ error: null }); } };
           if(t === 'ai_model_check') return { select: () => ({ eq: () => ({ limit: () => Promise.resolve({ error: null, data: [{ id: 'latest', checked_at: new Date().toISOString(),
             result: { api_count: 20, issues: {}, new_models: [{ id: 'claude-opus-6', base_id: 'claude-opus-6', name: 'Claude Opus 6', released: '2026-12-04', caps: { thinking: 'adaptiv', efforts: ['low', 'high'] } }],
-              missing: [{ id: 'claude-sonnet-4-6', name: 'Sonnet 4.6', used_by: ['CIO-analys (knappen)'] }] } }] }) }) }) };
+              missing: [{ id: 'claude-sonnet-4-6', name: 'Sonnet 4.6', used_by: ['CIO-analys (knappen)'] }],
+              prices: { checked: 9, not_found: [], diffs: [{ id: 'claude-sonnet-5', name: 'Sonnet 5', field: 'in', catalog: 2, page: 3 }] } } }] }) }) }) };
           const q = { select(){ return q; }, gte(){ return q; }, order(){ return q; }, eq(){ return q; },
             limit(){ return Promise.resolve({ data: [], error: null }); }, range(){ return Promise.resolve({ data: [], error: null }); } };
           return q;
@@ -339,10 +340,11 @@ try {
         currentUser = realUser; sb.from = realFrom; aiChoiceCache = null;
         try { localStorage.removeItem(AI_CHOICE_LS); } catch(e){}
       }`);
-    assert(r.before.count === 10, 'fel antal analyser: ' + r.before.count);
+    assert(r.before.count === 11, 'fel antal analyser: ' + r.before.count);
     assert(r.before.news === 'claude-haiku-5-5' && r.before.newsEffort === 'low', 'sparat val visas inte: ' + JSON.stringify(r.before));
     assert(r.before.guide, 'modellguiden saknas');
     assert(/Claude Opus 6/.test(r.before.check) && /borta hos Anthropic/.test(r.before.check) && /20 modeller/.test(r.before.check), 'modellkollen visas inte: ' + r.before.check);
+    assert(/ändrat priser/.test(r.before.check) && /Sonnet 5/.test(r.before.check) && /\$2 → \$3/.test(r.before.check), 'prisändringen visas inte: ' + r.before.check);
     assert(r.saved && r.saved.id === 'app-cio' && r.saved.model === 'claude-opus-5-5' && r.saved.effort === 'high', 'valet sparades inte: ' + JSON.stringify(r.saved));
     assert(r.pick.model === 'claude-opus-5-5' && r.body.output_config.effort === 'high' && r.body.max_tokens === 32000, 'aiPick: ' + JSON.stringify(r));
     assert(r.haiku.disabled && !r.haiku.body.output_config, 'Haiku 4.5 ska inte få effort: ' + JSON.stringify(r.haiku));

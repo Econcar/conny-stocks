@@ -130,3 +130,10 @@ Lägg in dessa som **repo-secrets** (Settings → Secrets and variables → Acti
 Varje körning jämför Anthropics modellista med `shared/ai-models.js` (`lib/models-check.js`, gratis).
 Nya modeller och försvunna modeller som används ger ett GitHub-ärende (`GITHUB_TOKEN`, `issues: write`) och
 visas på AI-kostnader (tabellen `ai_model_check`, `supabase-model-check.sql`). Kör bara kollen: `node engine/run.js --models-only`.
+Samma kontroll jämför priserna med Anthropics prissida (`lib/price-check.js`, `pricing.md`) och skapar ett ärende vid skillnad.
+
+## Exakt starttid
+
+GitHubs schemaläggning startar ofta timmar sent. `supabase-engine-cron.sql` låter Supabase (pg_cron + pg_net)
+starta workflowet 05:17 UTC via GitHubs API, med en fine-grained token (Actions: Read and write) i Supabase Vault.
+GitHubs egna tider i `engine.yml` är kvar som reserv.

@@ -26,7 +26,8 @@ const AICOST_CONTEXTS = {
   'screener_triage':   { label: 'Du · AI-triage (screener)', bg: false },
   'engine-cio':        { label: 'Motor · CIO-analys', bg: true, job: 'cio' },
   'aifund':            { label: 'Du · AI-fond', bg: false },
-  'gemini_chat':       { label: 'Du · Gemini-chatt (Google)', bg: false }
+  'gemini_chat':       { label: 'Du · Gemini-chatt (Google)', bg: false },
+  'translate':         { label: 'Du · översättning (bolagsbeskrivning)', bg: false }
 };
 // Gemini betalas via Google, inte Anthropic-kontot – räknas inte mot månadstaket eller kreditsaldot.
 const aiCtxIsGoogle = c => /^gemini/.test(c || '');

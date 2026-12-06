@@ -3,10 +3,12 @@
 //   • Ny modell (släppt efter katalogens nyaste) → GitHub-ärende (du får mejl) + rutan på
 //     AI-kostnader. Själva inläggningen i katalogen görs för hand (pris, beteende i API:et).
 //   • Katalogmodell som inte längre finns → samma, som varning om någon analys använder den.
+//   • Priser som skiljer sig från Anthropics prissida → ärende per modell (price-check.js).
 // Resultatet sparas i ai_model_check (supabase-model-check.sql). Utan tabellen eller utan
 // GITHUB_TOKEN hoppas respektive del över – kollen får aldrig fälla motorn.
 
 const { AI_MODELS, AI_ANALYSES, aiModelName } = require('../../shared/ai-models');
+const { fetchPricing, parsePricing, comparePrices, priceIssue, unreadableIssue } = require('./price-check');
 
 const API_KEY = process.env.ANTHROPIC_API_KEY;
 const SUPABASE_URL = process.env.SUPABASE_URL;
@@ -165,12 +167,40 @@ async function runModelCheck(choices) {
     try { result.issues[m.id] = await ensureIssue(missingModelIssue(m), m.id); }
     catch (err) { console.error(`  Modellkollen: ${err.message}`); }
   }
+  result.prices = await checkPrices(result.issues);
   await saveCheck(result);
   const parts = [`${result.api_count} modeller hos Anthropic`];
   parts.push(result.new_models.length ? `NYA: ${result.new_models.map(m => m.name).join(', ')}` : 'inga nya');
   if (result.missing.length) parts.push(`försvunna ur listan: ${result.missing.map(m => m.id + (m.used_by.length ? ' (ANVÄNDS)' : '')).join(', ')}`);
+  const pr = result.prices;
+  parts.push(pr.error ? `priskontrollen: ${pr.error}` : pr.diffs.length
+    ? `ÄNDRADE PRISER: ${[...new Set(pr.diffs.map(d => d.name))].join(', ')}` : `priserna stämmer (${pr.checked} modeller)`);
   console.log(`Modellkollen: ${parts.join(' · ')}.`);
   return result;
 }
 
-module.exports = { runModelCheck, compareModels, usedModels, summarizeCaps, newModelIssue, missingModelIssue, baseId, ensureIssue };
+// Priskontrollen: nätverksfel → bara notering (försöks igen nästa körning); oläslig sida
+// (formatet ändrat) → ett ärende; prisskillnad → ett ärende per modell och ny prisnivå.
+async function checkPrices(issues) {
+  let md;
+  try { md = await fetchPricing(); }
+  catch (err) { return { error: 'kunde inte hämta prissidan (' + err.message + ')' }; }
+  let prices;
+  try { prices = comparePrices(parsePricing(md), AI_MODELS); }
+  catch (err) {
+    const issue = unreadableIssue(err.message);
+    try { issues[issue.key] = await ensureIssue({ title: issue.title, body: issue.body }, issue.key); }
+    catch (e) { console.error(`  Priskontrollen: ${e.message}`); }
+    return { error: 'kunde inte tolka prissidan – ' + err.message };
+  }
+  const byModel = {};
+  for (const d of prices.diffs) (byModel[d.id] = byModel[d.id] || []).push(d);
+  for (const [id, diffs] of Object.entries(byModel)) {
+    const issue = priceIssue(id, diffs[0].name, diffs);
+    try { issues[issue.key] = await ensureIssue({ title: issue.title, body: issue.body }, issue.key); }
+    catch (e) { console.error(`  Priskontrollen: ${e.message}`); }
+  }
+  return prices;
+}
+
+module.exports = { checkPrices, runModelCheck, compareModels, usedModels, summarizeCaps, newModelIssue, missingModelIssue, baseId, ensureIssue };
