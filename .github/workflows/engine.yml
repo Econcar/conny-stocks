@@ -28,10 +28,10 @@ jobs:
   run:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7   # v7 kör på Node 24 (v4 använde Node 20, som fasas ut)
+      - uses: actions/setup-node@v7
         with:
-          node-version: '20' # global fetch, inga npm-beroenden i motorn
+          node-version: '24' # global fetch, inga npm-beroenden i motorn
       - name: Kör motorn
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}

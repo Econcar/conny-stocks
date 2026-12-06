@@ -11,8 +11,10 @@ const DEFAULT_FEEDS = [
   'https://www.cnbc.com/id/100003114/device/rss/rss.html', // CNBC Top News
   'https://www.cnbc.com/id/20910258/device/rss/rss.html',  // CNBC Markets
   'http://feeds.marketwatch.com/marketwatch/topstories/',  // MarketWatch Top Stories
-  'https://finance.yahoo.com/news/rssindex',               // Yahoo Finance
-  'https://feeds.a.dj.com/rss/RSSMarketsMain.xml',         // WSJ Markets
+  // Yahoo Finance: rubriker kring de stora indexen. (news/rssindex togs bort av Yahoo – 404
+  // sedan början av november 2026.)
+  'https://feeds.finance.yahoo.com/rss/2.0/headline?s=%5EGSPC,%5EDJI,%5EIXIC,%5EOMX&region=US&lang=en-US',
+  // (WSJ Markets, feeds.a.dj.com, borttaget 2026-12-06 – flödet står still sedan januari 2025.)
   'https://www.investing.com/rss/news_25.rss',             // Investing.com (aktiemarknad)
   'https://www.di.se/rss'                                  // Dagens Industri (svenskt/nordiskt)
 ];

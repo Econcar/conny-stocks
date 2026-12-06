@@ -9,6 +9,24 @@ Nyast först. Poster som ångrats stryks inte — de får en rad om vad som ersa
 
 ---
 
+### 2026-12-06 · Reddit stängs av som källa, Yahoos RSS byts mot rubrikflödet
+
+**Reddit:** `/r/<forum>/new.rss` har gett 404 på alla tre forumen i varje körning sedan
+2026-11-18. Samma svar kommer från en vanlig bredbandsanslutning, med kvoten
+`x-ratelimit-remaining: 0` redan vid första anropet. Reddit har alltså i praktiken stängt RSS utan
+inloggning. Adaptern är borttagen ur `SOURCES` men finns kvar, som GDELT. Det sparar också ungefär
+en minut per körning, eftersom adaptern väntade 20 sekunder mellan forumen.
+
+**Yahoo:** `finance.yahoo.com/news/rssindex` har gett 404 sedan början av november. Den har
+ersatts av `feeds.finance.yahoo.com/rss/2.0/headline` för S&P 500, Dow, Nasdaq och OMXS30, som ger
+färska rubriker kring indexen. WSJ Markets (`feeds.a.dj.com`) togs också bort. Flödet svarar men
+har inte uppdaterats sedan januari 2025, så alla artiklar sorterades bort som gamla utan någon varning.
+
+**Kostnad:** forumsignalen, alltså att ett bolag plötsligt diskuteras, finns inte längre. Att återuppta
+den kräver Reddits OAuth-API, som kräver manuellt godkännande, eller ett annat forum.
+
+---
+
 ### 2026-12-05 · Modellkollen larmar via GitHub-ärenden när Anthropic släpper eller tar bort modeller
 
 Vid varje körning hämtar motorn Anthropics modellista (`GET /v1/models`, gratis) och jämför den
