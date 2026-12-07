@@ -186,7 +186,36 @@ function aiChoicesMerge(rows) {
   return out;
 }
 
+// Webbläsarens val mot molnets (engine_settings). Ett val som bara finns lokalt – gjort utloggad
+// eller innan SQL:en körts – når annars aldrig motorn (hände 2026-12-07: CIO-analysen gick på
+// Sonnet 5 fast Sonnet 5.5 var vald i appen).
+//   local     = { id: { model, effort, at? } }   (at = när valet gjordes, ISO)
+//   cloudRows = engine_settings-rader { id, model, effort, updated_at }
+// Regler: bara lokalt → skickas upp. I båda men olika → det nyaste gäller; lokalt utan
+// tidsstämpel räknas som äldst. Annars gäller molnet, och det speglas lokalt.
+// → { rows (till aiChoicesMerge), push: [{ id, model, effort }], local (ny lokal karta) }
+function aiChoicesReconcile(local, cloudRows) {
+  const has = v => !!(v && (v.model || v.effort));
+  const time = s => Date.parse(s) || 0;
+  const cloud = {}, loc = {};
+  for (const r of cloudRows || []) if (r && r.id && has(r)) cloud[r.id] = r;
+  for (const [id, v] of Object.entries(local || {})) if (aiAnalysis(id) && has(v)) loc[id] = v;
+  const rows = [], push = [], next = {};
+  for (const id of new Set([...Object.keys(cloud), ...Object.keys(loc)])) {
+    const c = cloud[id], l = loc[id];
+    const same = c && l && (c.model || null) === (l.model || null) && (c.effort || null) === (l.effort || null);
+    if (l && (!c || (!same && l.at && time(l.at) > time(c.updated_at)))) {
+      const v = { id, model: l.model || null, effort: l.effort || null };
+      rows.push(v); push.push(v); next[id] = l;
+    } else {
+      rows.push({ id, model: c.model || null, effort: c.effort || null });
+      if (aiAnalysis(id)) next[id] = { model: c.model || null, effort: c.effort || null, at: c.updated_at || null };
+    }
+  }
+  return { rows, push, local: next };
+}
+
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = { AI_MODELS, AI_OTHER_PRICES, AI_EFFORT_LABELS, AI_ANALYSES, aiModel, aiModelName, aiPriceKnown,
-    aiPrice, aiCostUsd, aiEffortOptions, aiRequestOptions, aiMaxTokens, aiAnalysis, aiChoicesMerge };
+    aiPrice, aiCostUsd, aiEffortOptions, aiRequestOptions, aiMaxTokens, aiAnalysis, aiChoicesMerge, aiChoicesReconcile };
 }

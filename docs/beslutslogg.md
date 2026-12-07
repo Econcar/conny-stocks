@@ -79,7 +79,10 @@ rättades Sonnet 5:s pris till $2/$10. Introduktionspriset blev standardpris, s�
 (`tool_choice: tool`). Där används `auto`, och prompten säger att verktyget alltid ska anropas.
 Ett svar utan verktygsanrop blir ett fel för det dokumentet, inte för hela körningen. Haiku 5.5
 behandlas likadant av försiktighet. Utan omkörd `supabase-engine-settings.sql` kör motorn
-standardmodellerna, och valen sparas bara lokalt (då gäller de bara appens analyser).
+standardmodellerna, och valen sparas bara lokalt. De skickas upp automatiskt nästa gång sidan
+öppnas inloggad och med kolumnerna på plats; vid skillnad gäller det nyaste valet (`aiChoicesReconcile`).
+Tills dess markeras motorns rader med vilken modell motorn faktiskt kör (tillagt 2026-12-07,
+efter att ett lokalt CIO-val aldrig nått motorn).
 
 ---
 

@@ -326,6 +326,7 @@ try {
           return q;
         };
         currentUser = { id: 'test' }; aiChoiceCache = null;
+        localStorage.removeItem(AI_CHOICE_LS); // tidigare test kan ha speglat riktiga val hit
         await renderAiModels();
         const before = { count: document.querySelectorAll('#ai-models-table tr[data-analysis]').length,
           news: row('news').querySelector('select').value, newsEffort: row('news').querySelectorAll('select')[1].value,
@@ -348,6 +349,47 @@ try {
     assert(r.saved && r.saved.id === 'app-cio' && r.saved.model === 'claude-opus-5-5' && r.saved.effort === 'high', 'valet sparades inte: ' + JSON.stringify(r.saved));
     assert(r.pick.model === 'claude-opus-5-5' && r.body.output_config.effort === 'high' && r.body.max_tokens === 32000, 'aiPick: ' + JSON.stringify(r));
     assert(r.haiku.disabled && !r.haiku.body.output_config, 'Haiku 4.5 ska inte få effort: ' + JSON.stringify(r.haiku));
+  });
+
+  await check('modellval som bara finns i webbläsaren skickas till molnet', async () => {
+    // 2026-12-07: CIO-valet låg bara lokalt – appen visade Sonnet 5.5, motorn körde Sonnet 5.
+    const r = await evaluate(`
+      const realUser = currentUser, realFrom = sb.from;
+      const rows = [{ id: 'all', enabled: true, model: null, effort: null, updated_at: '2026-12-01T00:00:00Z' },
+                    { id: 'risk', enabled: true, model: 'claude-opus-5-5', effort: 'high', updated_at: '2026-12-05T00:00:00Z' }];
+      const saved = [];
+      const text = id => document.querySelector('#ai-models-table tr[data-analysis="' + id + '"]').textContent;
+      try {
+        sb.from = t => {
+          if(t === 'engine_settings') return {
+            select: () => Promise.resolve({ data: rows.map(x => ({ ...x })), error: null }),
+            upsert: x => { saved.push(x); const i = rows.findIndex(y => y.id === x.id); if(i >= 0) Object.assign(rows[i], x); else rows.push({ ...x }); return Promise.resolve({ error: null }); } };
+          return { select: () => ({ eq: () => ({ limit: () => Promise.resolve({ data: [], error: null }) }) }) };
+        };
+        // cio finns bara lokalt; risk lokalt är äldre än molnets och ska inte skriva över det.
+        localStorage.setItem(AI_CHOICE_LS, JSON.stringify({ cio: { model: 'claude-sonnet-5-5', effort: 'high' },
+          risk: { model: 'claude-haiku-5-5', effort: null, at: '2026-12-01T00:00:00Z' } }));
+        currentUser = null; aiChoiceCache = null;
+        await renderAiModels();
+        const loggedOut = { saved: saved.length, cio: text('cio'), cioSel: document.querySelector('#ai-models-table tr[data-analysis="cio"] select').value };
+        currentUser = { id: 'test' }; // inloggning → ny avstämning (cachen gäller per användare)
+        await renderAiModels();
+        const loggedIn = { saved: saved.map(x => x.id + ':' + x.model + ':' + x.effort), cio: text('cio'),
+          riskSel: document.querySelector('#ai-models-table tr[data-analysis="risk"] select').value,
+          local: JSON.parse(localStorage.getItem(AI_CHOICE_LS)) };
+        await renderAiModels(); // ingen ny uppladdning när allt redan stämmer
+        return { loggedOut, loggedIn, savedAfter: saved.length };
+      } finally {
+        currentUser = realUser; sb.from = realFrom; aiChoiceCache = null;
+        try { localStorage.removeItem(AI_CHOICE_LS); } catch(e){}
+      }`);
+    const o = r.loggedOut, i = r.loggedIn;
+    assert(o.saved === 0 && o.cioSel === 'claude-sonnet-5-5', 'utloggad: ' + JSON.stringify(o));
+    assert(/Sparat bara i den här webbläsaren – motorn kör Sonnet 5\./.test(o.cio) && /Logga in/.test(o.cio), 'varningen saknas: ' + o.cio);
+    assert(i.saved.join() === 'cio:claude-sonnet-5-5:high', 'fel uppladdning: ' + i.saved.join());
+    assert(!/bara i den här webbläsaren/.test(i.cio), 'varningen ligger kvar efter uppladdningen: ' + i.cio);
+    assert(i.riskSel === 'claude-opus-5-5' && i.local.risk.model === 'claude-opus-5-5', 'molnets nyare val skrevs över: ' + JSON.stringify(i));
+    assert(r.savedAfter === 1, 'laddades upp igen: ' + r.savedAfter);
   });
 
   await check('CIO-kortet visar när du senast körde en egen CIO-analys', async () => {

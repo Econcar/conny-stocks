@@ -5,14 +5,19 @@
 // inloggning och innan SQL:en körts.
 
 const AI_CHOICE_LS = 'ai_model_choices';
-let aiChoiceCache = null; // { choices, cloudCols, tableExists, error, at }
+// { choices, cloudChoices, localOnly, pushError, cloudCols, tableExists, error, uid, at }
+//   choices      = det som gäller i appen · cloudChoices = det motorn kör (molnet, annars standard)
+//   localOnly    = analyser vars val bara finns i den här webbläsaren (når inte motorn)
+let aiChoiceCache = null;
+let aiChoiceLoading = null; // pågående laddning – parallella anrop delar den (ingen dubbel uppladdning)
 
 function aiChoicesLocal(){ try { return JSON.parse(localStorage.getItem(AI_CHOICE_LS)) || {}; } catch(e){ return {}; } }
 function aiChoicesLocalSave(map){ try { localStorage.setItem(AI_CHOICE_LS, JSON.stringify(map)); } catch(e){} }
 
-// Molnets val går före de lokala; lokala gäller där molnet saknar val.
-async function aiChoicesLoad(force){
-  if(!force && aiChoiceCache && Date.now() - aiChoiceCache.at < 5 * 60000) return aiChoiceCache;
+// Läser molnets val och stämmer av dem mot webbläsarens (aiChoicesReconcile i shared/ai-models.js).
+// Inloggad och med kolumnerna på plats skickas val som bara finns lokalt upp – annars skulle
+// motorn köra standardmodellen medan appen visar ditt val.
+async function aiChoicesFetch(uid){
   let rows = null, error = null;
   if(cloudEnabled && sb){
     try {
@@ -21,10 +26,40 @@ async function aiChoicesLoad(force){
     } catch(e){ error = e.message; }
   }
   const cloudCols = !!(rows && rows.some(r => 'model' in r));
-  const byId = {};
-  for(const [id, v] of Object.entries(aiChoicesLocal())) byId[id] = { id, model: v.model || null, effort: v.effort || null };
-  if(cloudCols) for(const r of rows) if(r.model || r.effort) byId[r.id] = { id: r.id, model: r.model, effort: r.effort };
-  aiChoiceCache = { choices: aiChoicesMerge(Object.values(byId)), cloudCols, tableExists: rows != null, error, at: Date.now() };
+  const rec = aiChoicesReconcile(aiChoicesLocal(), cloudCols ? rows : []);
+  const pushed = [];
+  let pushError = null;
+  if(rec.push.length && cloudCols && uid && sb){
+    for(const p of rec.push){
+      try {
+        const at = new Date().toISOString();
+        const r = await sb.from('engine_settings').upsert({ id: p.id, model: p.model, effort: p.effort, updated_at: at });
+        if(r.error){ pushError = r.error.message; break; }
+        pushed.push(p.id);
+        rec.local[p.id] = { model: p.model, effort: p.effort, at };
+      } catch(e){ pushError = e.message; break; }
+    }
+    const motor = pushed.filter(id => aiAnalysis(id).where === 'motor').length;
+    if(pushed.length) showToast(`${pushed.length} modellval fanns bara i den här webbläsaren och är nu sparade i molnet` +
+      (motor ? ' – motorn använder dem från nästa körning.' : '.'));
+  }
+  aiChoicesLocalSave(rec.local);
+  // Det motorn faktiskt kör: molnets val (plus det som just skickats upp), annars standardmodellen.
+  const cloudNow = cloudCols ? rows.filter(r => (r.model || r.effort) && !pushed.includes(r.id)) : [];
+  const cloudChoices = aiChoicesMerge([...cloudNow, ...rec.push.filter(p => pushed.includes(p.id))]);
+  return { choices: aiChoicesMerge(rec.rows), cloudChoices, localOnly: rec.push.map(p => p.id).filter(id => !pushed.includes(id)),
+    pushError, cloudCols, tableExists: rows != null, error, uid, at: Date.now() };
+}
+
+async function aiChoicesLoad(force){
+  const uid = currentUser ? currentUser.id : null; // in-/utloggning → läs om (och skicka upp lokala val)
+  if(!force && aiChoiceCache && aiChoiceCache.uid === uid && Date.now() - aiChoiceCache.at < 5 * 60000) return aiChoiceCache;
+  if(aiChoiceLoading){
+    if(!force) return aiChoiceLoading;
+    try { await aiChoiceLoading; } catch(e){} // en tvingad omläsning väntar ut den pågående och läser sedan färskt
+  }
+  const p = aiChoiceLoading = aiChoicesFetch(uid);
+  try { aiChoiceCache = await p; } finally { if(aiChoiceLoading === p) aiChoiceLoading = null; }
   return aiChoiceCache;
 }
 
@@ -46,7 +81,8 @@ async function setAiModelChoice(id, patch){
   const model = patch.model || cur.model;
   let effort = patch.effort !== undefined ? (patch.effort || null) : cur.effort;
   if(effort && !aiEffortOptions(model).includes(effort)) effort = null; // nya modellen stöder inte nivån
-  const local = aiChoicesLocal(); local[id] = { model, effort }; aiChoicesLocalSave(local);
+  // Tidsstämpeln avgör vilket val som gäller om webbläsaren och molnet skiljer sig (aiChoicesReconcile).
+  const local = aiChoicesLocal(); local[id] = { model, effort, at: new Date().toISOString() }; aiChoicesLocalSave(local);
   const a = aiAnalysis(id);
   if(currentUser && sb && cache.cloudCols){
     const { error } = await sb.from('engine_settings').upsert({ id, model, effort, updated_at: new Date().toISOString() });
@@ -156,7 +192,19 @@ async function renderAiModels(){
   const checkP = aiModelCheckLoad();
   try { cache = await aiChoicesLoad(); } catch(e){ cache = { choices: aiChoicesMerge([]), cloudCols: false, tableExists: false, error: e.message }; }
   const check = await checkP;
-  const { choices, cloudCols, tableExists, error } = cache;
+  const { choices, cloudChoices, localOnly = [], pushError, cloudCols, tableExists, error } = cache;
+
+  // Val som bara finns i den här webbläsaren. För motorns jobb betyder det att motorn kör något
+  // annat än det som visas – det ska synas på raden. (Kunde molnet inte läsas alls vet vi inte.)
+  const localNote = a => {
+    if(error || !localOnly.includes(a.id)) return '';
+    const why = !currentUser ? 'Logga in så skickas valet till molnet.'
+      : !tableExists || !cloudCols ? 'Kör supabase-engine-settings.sql i Supabase så kan det sparas i molnet.'
+      : pushError ? 'Kunde inte spara i molnet: ' + pushError : '';
+    if(a.where !== 'motor') return `<div class="ai-local-note" style="font-size:11px;color:var(--text3);margin-top:4px">Sparat bara i den här webbläsaren. ${escHtml(why)}</div>`;
+    const runs = (cloudChoices && cloudChoices[a.id] && cloudChoices[a.id].model) || a.model;
+    return `<div class="ai-local-note" style="font-size:11px;color:var(--red);margin-top:4px">⚠ Sparat bara i den här webbläsaren – motorn kör ${escHtml(aiModelName(runs))}. ${escHtml(why)}</div>`;
+  };
 
   const modelOpts = sel => AI_MODELS.map(m =>
     `<option value="${m.id}"${m.id === sel ? ' selected' : ''}>${escHtml(m.name)}${m.legacy ? ' (äldre)' : ''} · $${m.in}/$${m.out}</option>`).join('');
@@ -180,7 +228,7 @@ async function renderAiModels(){
       : ` <span class="card-link" style="float:none;margin-left:4px" onclick="setAiModelChoice('${a.id}',{model:'${a.rec.model}',effort:'${a.rec.effort || ''}'})">använd</span>`}</div>
       <div style="font-size:11px;color:var(--text3)">${escHtml(a.rec.why)}</div>`;
     return `<tr data-analysis="${a.id}">
-      <td><div style="font-weight:600">${escHtml(a.label)}</div><div style="font-size:11px;color:var(--text3)">${escHtml(a.desc)}</div></td>
+      <td><div style="font-weight:600">${escHtml(a.label)}</div><div style="font-size:11px;color:var(--text3)">${escHtml(a.desc)}</div>${localNote(a)}</td>
       <td><select class="filter-input" style="width:auto;max-width:210px" onchange="setAiModelChoice('${a.id}',{model:this.value})">${modelOpts(c.model)}</select></td>
       <td><select class="filter-input" style="width:auto" onchange="setAiModelChoice('${a.id}',{effort:this.value})"${aiEffortOptions(c.model).length ? '' : ' disabled'}>${effortOpts(c.model, c.effort)}</select></td>
       <td style="font-size:12px;white-space:nowrap;text-align:right">${cost}</td>
@@ -194,7 +242,7 @@ async function renderAiModels(){
   if(error) notes.push('Kunde inte läsa valen från molnet: ' + escHtml(error) + '. Valen sparas i den här webbläsaren och gäller bara appens analyser.');
   else if(!tableExists) notes.push('Molnet är inte konfigurerat – valen sparas i den här webbläsaren och gäller bara appens analyser.');
   else if(!cloudCols) notes.push('Kör <b>supabase-engine-settings.sql</b> igen i Supabase → SQL Editor (den lägger till kolumnerna model och effort). Till dess sparas valen bara i den här webbläsaren, och <b>motorn kör sina standardmodeller</b>.');
-  else if(!currentUser) notes.push('Logga in för att spara valen i molnet. Utan inloggning sparas de i den här webbläsaren, och motorn kör sina standardmodeller.');
+  else if(!currentUser) notes.push('Logga in för att spara valen i molnet. Val du gör utloggad sparas i den här webbläsaren och skickas till molnet nästa gång du öppnar sidan inloggad – till dess når de inte motorn.');
   const note = notes.map(n => `<div class="info-msg" style="margin:10px 0 0">${n}</div>`).join('');
 
   const guideRows = AI_MODELS.map(m => `<tr${m.legacy ? ' style="opacity:0.7"' : ''}>

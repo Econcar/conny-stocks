@@ -83,3 +83,35 @@ test('motorn: appens val går före standardmodellen', () => {
   assert.deepEqual(pickModel('engine-risk', 'claude-sonnet-5', 'medium'), { model: 'claude-sonnet-5', effort: 'medium' });
   setModelChoices({});
 });
+
+// 2026-12-07: ett val gjort innan kolumnerna fanns låg bara i webbläsaren – appen visade
+// Sonnet 5.5 medan motorn körde Sonnet 5. Avstämningen ska skicka upp sådana val.
+test('avstämning: lokalt val som saknas i molnet skickas upp', () => {
+  const r = M.aiChoicesReconcile({ cio: { model: 'claude-sonnet-5-5', effort: 'high' } },
+    [{ id: 'all', enabled: true, model: null, effort: null }, { id: 'cio', model: null, effort: null }]);
+  assert.deepEqual(r.push, [{ id: 'cio', model: 'claude-sonnet-5-5', effort: 'high' }]);
+  assert.deepEqual(r.rows, [{ id: 'cio', model: 'claude-sonnet-5-5', effort: 'high' }]);
+});
+
+test('avstämning: det nyaste valet gäller, lokalt utan tidsstämpel räknas som äldst', () => {
+  const cloud = [{ id: 'risk', model: 'claude-opus-5-5', effort: 'high', updated_at: '2026-12-05T10:00:00Z' }];
+  const older = M.aiChoicesReconcile({ risk: { model: 'claude-haiku-5-5', effort: null, at: '2026-12-01T00:00:00Z' } }, cloud);
+  assert.deepEqual(older.push, []);
+  assert.equal(older.rows[0].model, 'claude-opus-5-5');
+  assert.deepEqual(older.local.risk, { model: 'claude-opus-5-5', effort: 'high', at: '2026-12-05T10:00:00Z' }); // speglas lokalt
+  const noTime = M.aiChoicesReconcile({ risk: { model: 'claude-haiku-5-5', effort: null } }, cloud);
+  assert.deepEqual(noTime.push, []);
+  const newer = M.aiChoicesReconcile({ risk: { model: 'claude-haiku-5-5', effort: 'low', at: '2026-12-06T00:00:00Z' } }, cloud);
+  assert.deepEqual(newer.push, [{ id: 'risk', model: 'claude-haiku-5-5', effort: 'low' }]);
+});
+
+test('avstämning: lika val, bara molnet, okända id', () => {
+  const r = M.aiChoicesReconcile(
+    { news: { model: 'claude-haiku-5-5', effort: null }, okänd: { model: 'claude-opus-5-5' } },
+    [{ id: 'news', model: 'claude-haiku-5-5', effort: null, updated_at: '2026-12-07T19:21:36Z' },
+     { id: 'deep', model: 'claude-sonnet-5-5', effort: null, updated_at: '2026-12-07T19:21:40Z' }]);
+  assert.deepEqual(r.push, []);
+  assert.deepEqual(r.rows.map(x => x.id).sort(), ['deep', 'news']);
+  assert.deepEqual(Object.keys(r.local).sort(), ['deep', 'news']);      // okänt id tas bort lokalt
+  assert.deepEqual(M.aiChoicesReconcile(null, null), { rows: [], push: [], local: {} });
+});
