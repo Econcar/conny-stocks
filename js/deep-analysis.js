@@ -308,7 +308,7 @@ ${JSON.stringify(ctx, null, 1)}
 function formatMemo(md) {
   // Maskinläsbara block (t.ex. portföljgenomlysningens <screener_config>) visas inte som text –
   // även ett halvfärdigt block under strömningen döljs.
-  md = md.replace(/<(screener_config|decisions|decision|gross_list)>[\s\S]*?(<\/\1>|$)/g, '').trimEnd();
+  md = md.replace(/<(screener_config|decisions|decision|gross_list|allocation)>[\s\S]*?(<\/\1>|$)/g, '').trimEnd();
   const inline = s => escHtml(s)
     .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
     .replace(/\*(?!\s)([^*]+?)\*/g, '<em>$1</em>')

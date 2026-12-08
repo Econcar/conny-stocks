@@ -6,6 +6,7 @@
 <title>Investeringsanalys – AI-driven aktieplattform</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="shared/sectors.js"></script>
 <script src="shared/cio.js"></script>
 <script src="shared/engine-schedule.js"></script>
 <script src="shared/ai-models.js"></script>
@@ -166,7 +167,7 @@
         <div class="filter-chip" data-r="ca" onclick="setFilter(this,'region',event)">🇨🇦 Kanada</div>
       </div>
       <div class="filter-row" id="sector-filters">
-        <!-- Knapparna ritas ur SECTOR_MAP (js/screener.js) -->
+        <!-- Knapparna ritas ur SECTOR_MAP (shared/sectors.js) -->
       </div>
       <div class="filter-row" id="num-filters" style="align-items:center;gap:10px;font-size:12px;color:var(--text2)">
         <span style="font-size:11px;color:var(--text3)">Nyckeltal:</span>

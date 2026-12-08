@@ -4,23 +4,7 @@
 // i tidigare filer; allt annat anropas först från init.js eller vid användning.
 
 // ══════════ SCREENER ══════════
-// Screenerns sektorer → Yahoos sektor eller bransch. desc säger vad sektorn omfattar: den visas när man
-// pekar på knappen och skickas till portföljgenomlysningen (screenerCapabilities).
-const SECTOR_MAP = {
-  'Teknik':           { sector: 'Technology', desc: 'mjukvara, it-tjänster, hårdvara och elektronik, även halvledare' },
-  'Halvledare':       { industry: 'Semiconductors', desc: 'chipbolag (utrustningsbolag som ASML ligger i Teknik)' },
-  'Hälsovård':        { sector: 'Healthcare', desc: 'läkemedel, bioteknik, medicinteknik och vård' },
-  'Finans':           { sector: 'Financial Services', desc: 'banker, försäkring, kapitalförvaltning, investmentbolag och betalningar' },
-  'Industri':         { sector: 'Industrials', desc: 'verkstad, bygg, transport och företagstjänster, även försvar' },
-  'Försvar':          { industry: 'Aerospace & Defense', desc: 'flyg och försvar' },
-  'Energi':           { sector: 'Energy', desc: 'olja, gas, kol och uran (elbolag ligger i Kraftförsörjning)' },
-  'Kraftförsörjning': { sector: 'Utilities', desc: 'el, gas, vatten och förnybar elproduktion' },
-  'Råvaror':          { sector: 'Basic Materials', desc: 'gruvor, metaller, guld, kemi, skog och byggmaterial' },
-  'Konsument':        { sector: 'Consumer Cyclical', desc: 'sällanköp: bilar, kläder, handel, resor och restauranger' },
-  'Dagligvaror':      { sector: 'Consumer Defensive', desc: 'livsmedel, dryck, hushållsvaror, tobak och matbutiker' },
-  'Kommunikation':    { sector: 'Communication Services', desc: 'telekom, medier, spel och internetplattformar' },
-  'Fastigheter':      { sector: 'Real Estate', desc: 'fastighetsbolag' },
-};
+// Sektorerna (SECTOR_MAP) ligger i shared/sectors.js och delas med motorns CIO-analys.
 document.getElementById('sector-filters').innerHTML = ['alla', ...Object.keys(SECTOR_MAP)].map(s =>
   `<div class="filter-chip${s === 'alla' ? ' on' : ''}" data-s="${s}" title="${s === 'alla' ? '' : escHtml(SECTOR_MAP[s].desc)}" onclick="setFilter(this,'sector',event)">${s === 'alla' ? 'Alla sektorer' : s}</div>`).join('');
 const REGION_FLAGS = { us:'🇺🇸', se:'🇸🇪', gb:'🇬🇧', de:'🇩🇪', fr:'🇫🇷', no:'🇳🇴', dk:'🇩🇰', fi:'🇫🇮',
@@ -583,7 +567,7 @@ Om underlaget:
 - EV/EBITDA, kassaflöde och nettoskuld gäller inte banker och försäkringsbolag (industry börjar med Banks eller Insurance, utom Insurance Brokers), så de fälten är null där. Bedöm dem på price_to_book mot ROE, på P/E och på utdelning. Var försiktig med samma mått för andra långivare och för investmentbolag.
 - next_report är nästa rapportdatum. Ligger det inom två veckor: nämn det i motiveringen, eftersom rapporten kan ändra bilden.
 - previous_deep_analysis är vår senaste djupanalys av bolaget (KÖP, AVVAKTA eller SÄLJ) och dess datum. Väljer du ett bolag som fick AVVAKTA eller SÄLJ ska motiveringen säga varför det ändå platsar.
-- cio_directive är slutsatserna ur CIO-analysen som ska följas, och age_days hur gammal den är. Är den null finns ingen – välj då utifrån nyckeltalen.
+- cio_directive är slutsatserna ur CIO-analysen som ska följas, och age_days hur gammal den är. Är den null finns ingen – välj då utifrån nyckeltalen.${cioHeldText(cio, 'Låt det inte ensamt avgöra ett val, och skriv i motiveringen när valet vilar på ett nytt råd.')}
 - null betyder att datan saknas. Hitta inte på siffror.
 
 <underlag>

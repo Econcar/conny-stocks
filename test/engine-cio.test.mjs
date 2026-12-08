@@ -21,7 +21,7 @@ const { runMegatrends } = require('../engine/lib/megatrends.js');
 const { aiChoicesMerge } = require('../shared/ai-models.js');
 
 const realError = console.error, realLog = console.log;
-let logged, usageRows, saved, sentToClaude, reply, fred;
+let logged, usageRows, saved, sentToClaude, reply, fred, history;
 
 // Ett strömmat Claude-svar. opts.text eller opts.tool (argumenten som JSON-text), stop = null → avbruten ström.
 function sse({ text = '', tool = null, stop = 'end_turn', out = 1000, error = null, breakWith = null } = {}) {
@@ -45,8 +45,12 @@ function sse({ text = '', tool = null, stop = 'end_turn', out = 1000, error = nu
 
 const HEL = '# 1. Taktisk Allokering & Regim\nÖvervikt likvider.\n\n# 5. Sektorer\nFörsvar.\n\n# 7. Så gör du i Sverige (Avanza, ISK)\n- Behåll.';
 
+const RÅD = { regime: 'Likviditetsåtstramning', equities: 'UNDERVIKT', rates_short: 'ÖVERVIKT', rates_long: 'UNDERVIKT', gold: 'NEUTRAL', cash: 'ÖVERVIKT', usd_hedge: 'NEJ',
+  overweight_sectors: ['Försvar'], underweight_sectors: ['Fastigheter'] };
+const BLOCK = `\n\n<allocation>${JSON.stringify(RÅD)}</allocation>`;
+
 beforeEach(() => {
-  logged = []; usageRows = []; saved = []; sentToClaude = []; reply = () => sse({ text: HEL }); fred = { value: 3.7, date: '2026-09-01' };
+  logged = []; usageRows = []; saved = []; sentToClaude = []; reply = () => sse({ text: HEL + BLOCK }); fred = { value: 3.7, date: '2026-09-01' }; history = [];
   console.error = (...a) => logged.push(a.join(' '));
   console.log = () => {};
   setModelChoices({});
@@ -56,6 +60,7 @@ beforeEach(() => {
     if (url.startsWith('https://api.anthropic.com/')) { sentToClaude.push(JSON.parse(opts.body)); return reply(); }
     if (url.includes('/rest/v1/ai_usage')) { usageRows.push(JSON.parse(opts.body)); return json({}); }
     if (url.includes('/rest/v1/cio_analysis') && opts.method === 'POST') { saved.push(JSON.parse(opts.body)); return json({}); }
+    if (url.includes('/rest/v1/cio_analysis')) return history ? json(history) : json({ message: 'nere' }, 503);
     if (url.includes('/rest/v1/megatrends') && opts.method === 'POST') { saved.push(JSON.parse(opts.body)); return json({}); }
     if (url.includes('/rest/v1/themes')) return json([{ id: 'ai', name: 'AI', keywords: ['ai'] }]);
     if (url.includes('/rest/v1/megatrends')) return json([{ date: '2026-12-06', name: 'AI', analysis: 'x' }]);
@@ -79,6 +84,32 @@ test('en hel CIO-analys sparas, med komplett underlag', async () => {
   assert.equal(saved[0].snapshot.central_banks_and_inflation.us_cpi_yoy_pct.value, 3.7);
   assert.equal(info.model, 'claude-sonnet-5');
   assert.ok(!sentToClaude[0].messages[0].content.includes('Saknat underlag'));
+});
+
+test('råden sparas i fast form och skickas med till nästa dags analys', async () => {
+  const day = d => new Date(Date.now() - d * 86400000).toISOString().slice(0, 10);
+  // Dagens rad finns redan (körningen görs om), gårdagens saknar råd och den i förrgår har dem.
+  history = [{ date: day(0), allocation: { ...RÅD, gold: 'ÖVERVIKT' }, readings: { vix: 1 } }, { date: day(1), allocation: null, readings: null },
+    { date: day(2), allocation: { ...RÅD, gold: 'UNDERVIKT', overweight_sectors: ['Finans'] }, readings: { vix: 21 } }];
+  const info = await runCioAnalysis();
+  const sent = JSON.parse(sentToClaude[0].messages[0].content.split('<underlag>')[1].split('</underlag>')[0]);
+  assert.deepEqual(sent.previous, history[2]);
+  assert.ok(sentToClaude[0].messages[0].content.includes(`**Ändrat sedan ${day(2)}:**`));
+  assert.equal(saved[0].analysis, HEL, 'blocket ska inte ligga kvar i texten');
+  assert.deepEqual(saved[0].snapshot.allocation, RÅD);
+  assert.equal(saved[0].snapshot.readings.vix, 5);
+  assert.deepEqual(info.changes, [{ what: 'Guld', from: 'UNDERVIKT', to: 'NEUTRAL' }, { what: 'Försvar', from: 'NEUTRAL', to: 'ÖVERVIKT' }, { what: 'Finans', from: 'ÖVERVIKT', to: 'NEUTRAL' }]);
+});
+
+test('utan läsbara råd, eller utan förra analysen, sparas analysen ändå', async () => {
+  reply = () => sse({ text: HEL });
+  const info = await runCioAnalysis();
+  assert.deepEqual([saved[0].analysis, saved[0].snapshot.allocation, saved[0].snapshot.previous, info.changes], [HEL, null, null, null]);
+  assert.ok(logged.some(l => /råden i fast form \(<allocation>\) saknas/.test(l)), logged.join('|'));
+  history = null; logged = []; reply = () => sse({ text: HEL + BLOCK });
+  await runCioAnalysis();
+  assert.deepEqual(saved[1].snapshot.allocation, RÅD);
+  assert.ok(logged.some(l => /förra analysen kunde inte läsas: .*503/.test(l)), logged.join('|'));
 });
 
 test('kapad, avbruten eller ofullständig CIO-analys sparas inte – men kostnaden loggas', async () => {

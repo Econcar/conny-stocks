@@ -61,7 +61,7 @@ function aiGuideHtml(here) {
       </div>
       <div style="margin-top:10px"><b style="color:var(--text)">Flödet</b> – varje steg bygger på det förra:</div>
       ${step('cio', 1, '✦ Kör CIO-analys', link('dashboard', 'Översikt'),
-        'Makrobilden: vilken regim vi är i, hur aktier, räntor, guld och kassa ska viktas, och vilka sektorer som ska över- respektive underviktas. Körs automatiskt varje morgon utom söndag (05:17 UTC) – finns en färsk redan kan du hoppa över knappen.')}
+        'Makrobilden: vilken regim vi är i, hur aktier, räntor, guld och kassa ska viktas, och vilka sektorer som ska över- respektive underviktas. Den vet vad förra analysen sa och skriver vad som har ändrats. Körs automatiskt varje morgon utom söndag (05:17 UTC) – finns en färsk redan kan du hoppa över knappen.')}
       ${step('pm', 2, '✦ Kör Portföljgenomlysning', `${link('portfolio', 'Min portfölj')} eller inne i en ${link('aifund', 'AI-fond')}`,
         'Ställer innehaven mot CIO-analysen och riskbarometern: vad som ska säljas, minskas, köpas och behållas, målnivå för kassan och vilka bolag portföljen behöver. Raden <b>CIO-direktiv</b> visar vilken CIO-analys som styr och hur gammal den är. Importera innehaven på nytt om du har handlat sedan sist.')}
       ${step('screener', 3, '⚡ Applicera AI:ns filter i Screenern', 'knapparna under genomlysningen',
@@ -93,6 +93,23 @@ function cioHtml(text) {
     <div class="memo">${formatMemo(rest)}</div></details>` : ''}`;
 }
 
+// Råden i fast form överst på kortet: omdömet, i hur många av de senaste analyserna det har gällt, och vad
+// som är nytt sedan förra analysen. '' för analyser från före 2026-12-09, som saknar dem.
+function cioStripHtml(a, previous, held) {
+  if(!a) return '';
+  const was = new Map(cioChanges(previous && previous.allocation, a).map(c => [c.what, c.from]));
+  const since = was.size ? new Date(previous.date).toLocaleDateString('sv-SE', { day: 'numeric', month: 'short' }) : '';
+  const nice = v => /^[A-ZÅÄÖ]+$/.test(v) ? v[0] + v.slice(1).toLowerCase() : v;
+  const note = (name, v) => was.has(name) ? `<span class="cio-new" title="Ändrat sedan ${escHtml(since)}">nytt, var ${escHtml(nice(was.get(name)).toLowerCase())}</span>`
+    : held ? `${held.advice[name + ' ' + v]} av ${held.analyses} analyser` : '';
+  const color = v => v === 'ÖVERVIKT' ? 'var(--green)' : v === 'UNDERVIKT' ? 'var(--red)' : 'var(--text)';
+  const advice = cioAdvice(a), tiles = advice.filter(([k]) => !SECTOR_MAP[k]), gone = [...was].filter(([k]) => SECTOR_MAP[k] && !advice.some(([n]) => n === k));
+  const sectors = v => advice.filter(([k, x]) => SECTOR_MAP[k] && x === v).map(([k]) => `<b>${escHtml(k)}</b> <span class="cio-note">${note(k, v)}</span>`).join(' · ') || 'ingen';
+  return `<div class="cio-strip">${tiles.map(([k, v]) => `<div${k === 'Regim' ? ' style="grid-column:span 2"' : ''}><div class="cio-note">${escHtml(k)}</div><div style="font-weight:600;color:${color(v)}">${escHtml(nice(v))}</div><div class="cio-note">${note(k, v)}</div></div>`).join('')}</div>
+    <div class="cio-sectors"><span style="color:var(--green)">Övervikt:</span> ${sectors('ÖVERVIKT')}<br><span style="color:var(--red)">Undervikt:</span> ${sectors('UNDERVIKT')}${gone.length
+      ? `<br>Inte längre med: ${gone.map(([k, v]) => `<b>${escHtml(k)}</b> <span class="cio-new">var ${escHtml(v.toLowerCase())}</span>`).join(' · ')}` : ''}</div>`;
+}
+
 // Din senaste egna CIO-analys ur Sparade analyser (molnet om inloggad, annars lokalt) –
 // den nyaste av de två, så att en körning som inte hunnit synka ändå syns.
 async function latestMyCio() {
@@ -122,7 +139,7 @@ function showCioMine() {
   cioRunId++;
   cioMode = 'mine';
   document.getElementById('cio-sub').innerHTML = `Din körning · ${escHtml(cioStamp(cioMine.ts))} · <span class="card-link" style="float:none;margin-left:0" onclick="showCioDaily()">visa motorns dagliga</span>`;
-  document.getElementById('cio-out').innerHTML = cioHtml(cioMine.answer);
+  document.getElementById('cio-out').innerHTML = cioStripHtml(cioAllocation(cioMine.answer)) + cioHtml(cioMine.answer);
   const btn = document.getElementById('cio-btn'); btn.disabled = false; btn.textContent = '↻ Kör ny CIO-analys';
 }
 
@@ -134,11 +151,12 @@ async function renderCioCard(force) {
   if(!cloudEnabled || !sb) { sub.textContent = 'Molnet är inte konfigurerat – kör analysen med knappen.'; return; }
   cioDailyAt = Date.now();
   try {
-    const { data, error } = await sb.from('cio_analysis').select('date,analysis,model,missing:snapshot->missing_data').order('date', { ascending: false }).limit(1);
+    const { data, error } = await sb.from('cio_analysis').select('date,analysis,model,missing:snapshot->missing_data,allocation:snapshot->allocation,previous:snapshot->previous').order('date', { ascending: false }).limit(1);
     if(error) throw new Error(error.message);
-    cioMine = await latestMyCio();
-    if(cioMode !== 'daily') return;
     const a = data && data[0];
+    cioMine = await latestMyCio();
+    const held = a && a.allocation ? cioHeldIn(a.allocation, (await cioCandidates()).history) : null;
+    if(cioMode !== 'daily') return;
     if(!a) {
       sub.innerHTML = 'Ingen daglig analys ännu – motorn skriver en varje morgon utom söndag (05:17 UTC). Kör en själv med knappen.' + cioMineLine();
       out.innerHTML = '';
@@ -146,7 +164,7 @@ async function renderCioCard(force) {
     }
     const modelShort = a.model ? ' · ' + aiModelName(a.model) : '';
     sub.innerHTML = `Motorns dagliga analys · ${escHtml(a.date + modelShort)}` + cioMissingLine(a.missing) + cioMineLine();
-    out.innerHTML = cioHtml(a.analysis);
+    out.innerHTML = cioStripHtml(a.allocation, a.previous, held) + cioHtml(a.analysis);
   } catch(e) {
     cioDailyAt = 0;
     sub.textContent = /cio_analysis/.test(e.message)
@@ -171,6 +189,17 @@ async function cioLoadMegatrends() {
   } catch(e) { return []; }
 }
 
+// Samma nyhetsurval som motorn (recentSignals i engine/lib/store.js), så att knappen och den dagliga
+// körningen ser samma nyheter. loadSignals tar i stället de 300 senaste raderna.
+async function cioLoadNews() {
+  if(!cloudEnabled || !sb) return [];
+  try {
+    const { data } = await sb.from('signals').select('summary,ticker,impact_score,source,sentiment,published_at').neq('source', 'demo')
+      .gte('published_at', new Date(Date.now() - 5 * 86400000).toISOString()).order('impact_score', { ascending: false }).limit(400);
+    return data || [];
+  } catch(e) { return []; }
+}
+
 async function runCioNow() {
   const out = document.getElementById('cio-out'), sub = document.getElementById('cio-sub'), btn = document.getElementById('cio-btn');
   if(!getApiKey()) {
@@ -188,12 +217,11 @@ async function runCioNow() {
   status('Samlar underlag: räntor, inflation, valutor, råvaror, riskindikatorer, megatrender och nyhetsrubriker…');
   let ctx;
   try {
-    const [market, megatrends, headlines] = await Promise.all([
-      cioGatherMarketData({ base: '' }),
-      cioLoadMegatrends(),
-      loadSignals(false).catch(() => [])
-    ]);
-    ctx = buildCioContext({ ...market, megatrends, headlines: headlines || [] });
+    const [market, megatrends, headlines, c] = await Promise.all([cioGatherMarketData({ base: '' }), cioLoadMegatrends(), cioLoadNews(), cioCandidates()]);
+    // Förra analysen: den nyaste av motorns och din egen som har råden i fast form.
+    const prev = newestCio(...[c.engine, c.own].filter(x => x && x.allocation));
+    ctx = buildCioContext({ ...market, megatrends, headlines, previous: prev && { date: new Date(prev.ts).toLocaleDateString('sv-SE'), allocation: prev.allocation,
+      ...(prev.readings ? { readings: prev.readings } : {}) } });
     if(live()) sub.innerHTML += cioMissingLine(ctx.missing_data);
   } catch(e) {
     if(live()) out.innerHTML = `<div class="error-msg">Kunde inte samla underlaget: ${escHtml(e.message)}</div>`;
@@ -211,7 +239,7 @@ async function runCioNow() {
   cioMine = { ts, answer: text };
   renderCioPicks();
   if(live()) {
-    out.innerHTML = cioHtml(text) +
+    out.innerHTML = cioStripHtml(cioAllocation(text), ctx.previous) + cioHtml(text) +
       (result.cut ? memoCutHtml('app-cio', body, 'Den kapade analysen sparas, men används inte som direktiv i genomlysningen och triagen.') : '') +
       `<div class="deep-meta">Sparad i Sparade analyser · ${escHtml(costMeta)}${currentUser ? '' : ' · logga in för att kostnaden ska synas i AI-kostnader'}</div>`;
   }

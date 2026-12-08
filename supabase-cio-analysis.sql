@@ -7,7 +7,8 @@
 create table if not exists public.cio_analysis (
   date       date        primary key,        -- en analys per dag (upsert)
   analysis   text        not null,           -- promemorian (markdown)
-  snapshot   jsonb,                          -- underlaget som skickades till modellen
+  snapshot   jsonb,                          -- underlaget som skickades till modellen, plus råden i fast form
+                                             -- (allocation) och nivåerna nästa analys jämför med (readings)
   model      text,                           -- modell som producerade analysen
   created_at timestamptz not null default now()
 );

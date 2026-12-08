@@ -75,7 +75,7 @@ async function chatBuildContext(force) {
 
   const ctx = {
     market_now: kpis,
-    cio_analysis: cio ? { source: cio.source, date: cio.date, age_days: cio.age_days, conclusions: chatCut(cio.conclusions, 9000) } : null,
+    cio_analysis: cio ? { source: cio.source, date: cio.date, age_days: cio.age_days, allocation: cio.allocation, held_in_recent_analyses: cio.held, conclusions: chatCut(cio.conclusions, 9000) } : null,
     my_latest_cio_run: cioMine ? new Date(cioMine.ts).toLocaleString('sv-SE') : null,
     risk_barometer_analysis: risk && risk[0] ? { date: risk[0].date, analysis: chatCut(risk[0].analysis, 4000) } : null,
     megatrends: (trends || []).map(t => ({ date: t.date, theme: t.name, analysis: chatCut(t.analysis, 1200) })),

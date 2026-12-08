@@ -865,11 +865,12 @@ const pmR = (v, dec = 1) => (v == null || !isFinite(v)) ? null : Math.round(v * 
 
 // Slutsatserna ur en CIO-analys: 1 (allokering & regim), 4 (megatrender & geopolitik),
 // 5 (sektorallokering), 6 (svart svan), 7 (så gör du i Sverige). 2–3 är resonemanget
-// bakom och skickas inte med.
+// bakom och skickas inte med. Råden i fast form skickas för sig.
 function cioConclusions(text) {
-  const parts = (text || '').replace(/\r/g, '').split(/\n(?=#{1,3}\s)/);
+  text = cioWithoutBlock(text);
+  const parts = text.replace(/\r/g, '').split(/\n(?=#{1,3}\s)/);
   const keep = parts.filter(p => /^#{1,3}\s*[14567][.)]?\s/.test(p.trim()));
-  return (keep.length ? keep.join('\n\n') : text || '').trim();
+  return (keep.length ? keep.join('\n\n') : text).trim();
 }
 
 // ── Vilken CIO-analys följer nästa steg? ──
@@ -878,42 +879,54 @@ function cioConclusions(text) {
 const cioPref = () => ({ use: 'newest', max_age_days: 3, ...getSetting('cio_pref', {}) });
 function setCioPref(patch) { setSetting('cio_pref', { ...cioPref(), ...patch }); renderCioPicks(); }
 
-// Kandidaterna { engine, own } som { source, ts, text } eller null. Egna körningar som kapades eller
-// avbröts räknas inte: sektorerna och Sverige-avsnittet ligger sist.
-let cioCloudCache = null; // { at, uid, engine, own } – raden ritas på flera ställen
+// Kandidaterna { engine, own } som { source, ts, text, allocation } eller null, och history = råden i de
+// senaste dagliga analyserna. Egna körningar som kapades eller avbröts räknas inte: sektorerna och
+// Sverige-avsnittet ligger sist.
+let cioCloudCache = null; // { at, uid, engine, own, history } – raden ritas på flera ställen
 async function cioCandidates() {
   const uid = currentUser ? currentUser.id : null;
   let c = cioCloudCache;
   if(!c || c.uid !== uid || Date.now() - c.at > 60000) {
-    c = { at: Date.now(), uid, engine: null, own: null };
+    c = { at: Date.now(), uid, engine: null, own: null, history: [] };
     if(cloudEnabled && sb) {
       let ok = true;
       try {
-        const { data, error } = await sb.from('cio_analysis').select('date,analysis,created_at').order('date', { ascending: false }).limit(1);
-        if(error) ok = false;
-        else if(data && data[0]) c.engine = { source: 'motorns dagliga CIO-analys', ts: new Date(data[0].created_at || data[0].date).getTime(), text: data[0].analysis };
+        const daily = (cols, n) => sb.from('cio_analysis').select(cols).order('date', { ascending: false }).limit(n);
+        const [{ data, error }, past] = await Promise.all([daily('date,analysis,created_at,allocation:snapshot->allocation,readings:snapshot->readings', 1),
+          daily('date,allocation:snapshot->allocation', 10)]);
+        if(error || past.error) ok = false;
+        if(data && data[0]) c.engine = { source: 'motorns dagliga CIO-analys', ts: new Date(data[0].created_at || data[0].date).getTime(), text: data[0].analysis,
+          allocation: data[0].allocation || null, readings: data[0].readings || null };
+        c.history = (past.data || []).map(r => r.allocation).filter(Boolean);
         if(uid) {
           const r = await sb.from('analyses').select('created_at,answer').like('title', 'CIO-analys%').order('created_at', { ascending: false }).limit(5);
           const a = (r.data || []).find(x => memoIsWhole(x.answer));
           if(r.error) ok = false;
-          else if(a) c.own = { source: 'din senaste CIO-körning', ts: new Date(a.created_at).getTime(), text: a.answer };
+          else if(a) c.own = { source: 'din senaste CIO-körning', ts: new Date(a.created_at).getTime(), text: a.answer, allocation: cioAllocation(a.answer) };
         }
       } catch(e) { ok = false; }
       if(ok) cioCloudCache = c;
     }
   }
   const local = aiAnalyses.find(a => (a.title || '').startsWith('CIO-analys') && memoIsWhole(a.answer));
-  const own = newestCio(c.own, local && { source: 'din senaste CIO-körning', ts: local.ts, text: local.answer });
-  return { engine: c.engine, own };
+  const own = newestCio(c.own, local && { source: 'din senaste CIO-körning', ts: local.ts, text: local.answer, allocation: cioAllocation(local.answer) });
+  return { engine: c.engine, own, history: c.history };
 }
 const newestCio = (...list) => list.filter(x => x && x.text).sort((a, b) => b.ts - a.ts)[0] || null;
+
+// I hur många av de senaste dagliga analyserna varje råd har gällt: { analyses, advice }. null tills det
+// finns tillräckligt många att räkna på.
+const cioHeldIn = (allocation, history) => allocation && history.length >= 5 ? { analyses: history.length, advice: cioHeld(allocation, history) } : null;
+const cioHeldText = (cio, then) => cio && cio.held ? `\n- cio_directive.held visar i hur många av de ${cio.held.analyses} senaste dagliga CIO-analyserna varje råd har gällt. Ett råd som gällt i färre än tre är nytt och kan vändas i morgon. ${then}` : '';
 
 // Direktivet som nästa steg får: den valda analysen, eller den nyaste om den valda inte finns.
 async function latestCioDirective() {
   const c = await cioCandidates();
   const best = c[cioPref().use] || newestCio(c.engine, c.own);
-  return best ? { source: best.source, date: new Date(best.ts).toLocaleDateString('sv-SE'),
-    age_days: daysAgo(best.ts), conclusions: cioConclusions(best.text) } : null;
+  if(!best) return null;
+  const held = cioHeldIn(best.allocation, c.history);
+  return { source: best.source, date: new Date(best.ts).toLocaleDateString('sv-SE'), age_days: daysAgo(best.ts),
+    ...(best.allocation ? { allocation: best.allocation } : {}), ...(held ? { held } : {}), conclusions: cioConclusions(best.text) };
 }
 
 // Frågar innan en för gammal analys får styra. true = kör.
@@ -1045,7 +1058,7 @@ function pmUserMessage(ctx) {
 Om underlaget:
 - Alla belopp är i SEK, redan omräknade av plattformen. weight_pct är andel av portföljens totala värde inklusive kassa; sector_weights_pct och currency_weights_pct summerar innehaven på samma sätt.
 - return_vs_gav_pct / return_since_purchase_pct = kursutveckling mot anskaffningskursen i aktiens egen valuta (valutaeffekten ingår inte). return_1y_pct = kursutveckling senaste året.
-- cio_directive är slutsatserna ur CIO-analysen som ska följas (allokering & regim, megatrender & geopolitik, sektorallokering, systemisk risk); age_days = hur gammal den är. Är den null finns ingen CIO-analys – säg det och utgå från riskbarometern.
+- cio_directive är slutsatserna ur CIO-analysen som ska följas (allokering & regim, megatrender & geopolitik, sektorallokering, systemisk risk); age_days = hur gammal den är. Är den null finns ingen CIO-analys – säg det och utgå från riskbarometern.${cioHeldText(ctx.cio_directive, 'Låt det inte ensamt motivera en affär, och skriv i motiveringen att rådet är nytt.')}
 - risk_barometer: värde, förändring 1/3/6 månader och läge mot 50-dagarssnitt.${ctx.portfolio.mandate ? '\n- mandate är fondens förvaltningsmandat (ägarens instruktioner). Håll åtgärderna inom mandatet eller motivera uttryckligen varför det bör ändras.' : ''}${'imported_at' in ctx.portfolio ? '\n- imported_at = när innehaven senast importerades från Avanza, cash_updated_at = när kassan senast angavs (null = okänt). Är något av dem okänt eller mer än en månad gammalt: säg i avsnitt 1 att antal och kassa ska stämmas av före handel.' : ''}${ctx.portfolio.data_quality ? '\n- data_quality räknar upp innehav med osäkra siffror. missing_price: kursen saknas, så innehavet ingår inte i vikterna. value_deviated_at_import: vårt värde avvek mer än 10 % från Avanzas vid importen, troligen för att tickern pekar på fel börs eller valuta. Dra inga slutsatser av de innehavens siffror och föreslå ingen affär i dem. Skriv i avsnitt 1 att de behöver kontrolleras.' : ''}
 - screener_capabilities beskriver vad plattformens Aktiescreener faktiskt kan. Använd i screener_config bara länder ur countries och sektorer ur sectors, stavade exakt så (texten efter sektorn säger vad den omfattar). Läs limits innan du sätter trösklar. Filter den saknar, t.ex. FCF-marginal, kan du nämna i avsnitt 5 som något att kontrollera per bolag i Aktiedetalj (Institutionell djupanalys).
 - null eller saknade fält betyder att datan inte gick att hämta. Hitta inte på siffror för dem.

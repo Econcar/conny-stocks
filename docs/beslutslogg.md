@@ -9,6 +9,37 @@ Nyast först. Poster som ångrats stryks inte — de får en rad om vad som ersa
 
 ---
 
+### 2026-12-08 · CIO-analysen får ett minne, och råden sparas i fast form
+
+**Råden i fast form:** analysen avslutas med ett dolt JSON-block (`<allocation>`): regim ur en lista på
+sju, omdöme per tillgångsslag, dollarsäkring och sektorer ur screenerns lista (`shared/sectors.js`). Utan
+det fick samma läge ett nytt regimnamn varje dag, och den tredje sektorn byttes så ofta att ett endagsråd
+kunde styra en hel triage. Blocket sparas i `cio_analysis.snapshot`, inte i en egen kolumn, så att inget
+behöver köras för hand i Supabase. Går det inte att läsa sparas analysen ändå, men utan minne.
+
+**Minnet:** nästa analys får förra analysens råd och tolv marknadsnivåer, inte texten. Texten hade låst
+modellen vid gårdagens resonemang. Utan nivåerna hade den fått gissa vad som rört sig, och det var så de
+påhittade lägena uppstod ("ner från tidigare övervikt" om guld som aldrig var övervikt). Vad som ändrats
+räknas av koden genom att jämföra två block. Modellen står bara för skälen. Instruktionerna ligger i
+användarmeddelandet, och systemprompten är orörd.
+
+**Hur länge ett råd gällt** räknas i de tio senaste dagliga analyserna. Genomlysningen och triagen får
+veta att ett råd som gällt i färre än tre är nytt och inte ensamt ska motivera en affär.
+**Kostnad:** räkningen börjar först när det finns fem analyser med block.
+
+**Kassan anges aldrig i procent** förrän det finns en investerarprofil. Modellen uppfann annars en egen
+normalportfölj att räkna mot, olika från dag till dag.
+
+**Rubrikerna:** en nyhet är marknadsbred om den inte gäller något bolag, gäller minst tre eller har ett
+marknadsinstrument som ticker. Bara "utan bolag" hade sorterat bort Bank of Japans räntehöjning, som var
+taggad med USD/JPY och bankaktier. Artiklar om samma händelse slås ihop på första meningen.
+**Kostnad:** bolagsnyheter kommer med först när de marknadsbreda tar slut.
+
+**Räntorna** i `/api/rates` sparas i Cloudflares datacenter. Riksbanken nekar täta anrop, och då kom
+underlaget utan svenska räntor. Nu används senast kända värde, högst tre dagar gammalt och med sitt datum.
+
+---
+
 ### 2026-12-08 · Flera filteruppsättningar, triagen får välja färre, valbar CIO-analys, egna inställningar i molnet
 
 **Filter:** genomlysningen får föreslå upp till fyra filteruppsättningar (`sets` i

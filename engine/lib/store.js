@@ -305,6 +305,19 @@ async function upsertCioAnalysis(row) {
   if (!res.ok) throw new Error(`Supabase-skrivning (cio_analysis) misslyckades (${res.status}): ${await res.text()}`);
 }
 
+// Råden och marknadsnivåerna ur de senaste CIO-analyserna, nyast först: [{ date, allocation, readings }].
+// Båda är null för analyser från före 2026-12-09.
+async function recentCioAllocations(limit = 10) {
+  if (!SUPABASE_URL || !SERVICE_KEY) {
+    throw new Error('Saknar SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY i miljön');
+  }
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/cio_analysis?select=date,allocation:snapshot->allocation,readings:snapshot->readings&order=date.desc&limit=${limit}`, {
+    headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}` }
+  });
+  if (!res.ok) throw new Error(`Supabase-läsning (cio_analysis) misslyckades (${res.status}): ${await res.text()}`);
+  return res.json();
+}
+
 // Senaste dagens megatrendanalyser (en rad per tema).
 async function latestMegatrends() {
   if (!SUPABASE_URL || !SERVICE_KEY) {
@@ -365,7 +378,7 @@ async function lastAiUsageAt(context) {
 
 module.exports = {
   upsertSignals, recentExternalIds, upsertRiskAnalysis, recentSignals, upsertMegatrend,
-  upsertCioAnalysis, latestMegatrends, getEngineSettings, markEngineRun, lastAiUsageAt,
+  upsertCioAnalysis, recentCioAllocations, latestMegatrends, getEngineSettings, markEngineRun, lastAiUsageAt,
   getThemes, insertThemes, getAIFunds, updateAIFundData, upsertEarnings, pruneEarnings,
   earningsTableExists, recordAiUsage
 };

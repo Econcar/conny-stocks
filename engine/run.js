@@ -95,6 +95,7 @@ async function runDailyCio() {
     const { runCioAnalysis } = require('./lib/cio');
     const info = await runCioAnalysis();
     console.log(`CIO-analys sparad för ${info.date} (${info.model}, ${info.symbols} marknadsserier, ${info.headlines} rubriker).`);
+    if (info.changes) console.log(`  Ändrat sedan ${info.previous.date}: ${info.changes.map(c => `${c.what} ${c.from} → ${c.to}`).join(', ') || 'inga råd'}.`);
     return true;
   } catch (err) {
     console.error(`CIO-analys misslyckades: ${err.message}`);

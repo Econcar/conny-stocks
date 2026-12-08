@@ -342,6 +342,74 @@ try {
     assert(!/Saknat/.test(r.complete) && !/Saknat/.test(r.old), 'varning utan lucka: ' + r.complete + ' / ' + r.old);
   });
 
+  await check('CIO-råden i fast form: kortet, knappens minne och vad nästa steg får veta', async () => {
+    // Låtsade CIO-analyser och modellsvar – inget riktigt AI-anrop görs.
+    const r = await inPage(async () => {
+      const real = { from: sb.from, claude: callClaudeStream, key: getApiKey, pick: aiPick, save: saveAnalysis, usage: recordAiUsage, gather: cioGatherMarketData,
+        analyses: aiAnalyses, mine: cioMine, user: currentUser, settings: userSettings };
+      const R = { regime: 'Likviditetsåtstramning', equities: 'UNDERVIKT', rates_short: 'ÖVERVIKT', rates_long: 'UNDERVIKT', gold: 'NEUTRAL', cash: 'ÖVERVIKT', usd_hedge: 'NEJ',
+        overweight_sectors: ['Försvar', 'Finans'], underweight_sectors: ['Fastigheter'] };
+      const day = d => new Date(Date.now() - d * 86400000).toISOString(), out = {}, newsQuery = [];
+      // Motorns tio senaste. Dagens: guld ner och finans utbytt mot hälsovård. Aktier var neutral i en av dem.
+      let rows = [{ ...R, gold: 'UNDERVIKT', overweight_sectors: ['Försvar', 'Hälsovård'] }, R, R, { ...R, equities: 'NEUTRAL' }, R, R, R, R, R, R].map((allocation, i) =>
+        ({ date: day(i).slice(0, 10), created_at: day(i), model: 'claude-sonnet-5-5', analysis: '# 1. Motorns ' + i + '\nText\n\n# 7. Sverige\nBehåll', missing: [], allocation, readings: { us_10y_pct: 5.02 },
+          previous: i ? null : { date: day(1).slice(0, 10), allocation: R, readings: {} } }));
+      sb.from = t => { const q = { select: () => q, like: () => q, ilike: () => q, neq: () => q, gte: (c, v) => { newsQuery.push(Math.round((Date.now() - Date.parse(v)) / 86400000)); return q; },
+        order: c => { if(t === 'signals') newsQuery.push(c); return q; },
+        limit: n => Promise.resolve({ error: null, data: t === 'cio_analysis' ? rows.slice(0, n) : t === 'signals' ? (newsQuery.push(n), [{ summary: 'Tullar höjs', ticker: '', impact_score: 0.5, source: 'rss', published_at: day(1) }]) : [] }) }; return q; };
+      const text = sel => document.querySelector(sel) ? document.querySelector(sel).textContent.replace(/\s+/g, ' ').trim() : null;
+      try {
+        currentUser = null; userSettings = {}; aiAnalyses = []; cioCloudCache = null; showSection('dashboard'); cioMode = 'daily';
+        await renderCioCard(true);
+        out.strip = [...document.querySelectorAll('#cio-out .cio-strip > div')].map(t => [...t.children].map(c => c.textContent).join(' ')).join(' | '); out.sectors = text('#cio-out .cio-sectors');
+        const d = await latestCioDirective();
+        out.directive = { gold: d.allocation.gold, held: d.held };
+        out.pm = pmUserMessage({ portfolio: {}, cio_directive: d }); out.triage = triageUserMessage({ filters: activeFilters(), gross: [], total: 0, missing: 0, cio: d });
+
+        // Knappen: får motorns råd och nivåer, och dess egna råd visas mot dem.
+        let sent = ''; const saved = [], answer = a => '# 1. Regim\n**Ändrat:** guld.\n\n# 7. Så gör du i Sverige\n- Behåll.\n\n<allocation>\n' + JSON.stringify(a) + '\n</allocation>';
+        getApiKey = () => 'sk-test'; recordAiUsage = () => {}; cioGatherMarketData = async () => ({ spark: {}, rates: {}, macro: {} });
+        aiPick = async () => ({ model: 'claude-sonnet-5', effort: 'high', request: n => ({ model: 'claude-sonnet-5', max_tokens: n }) });
+        saveAnalysis = a => { saved.push(a); aiAnalyses.unshift(a); };
+        callClaudeStream = async b => { sent = b.messages[0].content; return { text: answer({ ...R, gold: 'ÖVERVIKT', overweight_sectors: ['Försvar', 'Hälsovård'] }), usage: { input_tokens: 1000, output_tokens: 10 }, stop_reason: 'end_turn' }; };
+        const previous = () => JSON.parse(sent.split('<underlag>')[1].split('</underlag>')[0]).previous;
+        await runCioNow();
+        out.run1 = { previous: previous(), readings: /previous\.readings är/.test(sent), news: /Tullar höjs/.test(sent), strip: text('#cio-out .cio-strip'), card: text('#cio-out'), saved: /<allocation>/.test(saved[0].answer) };
+        out.newsQuery = newsQuery.join();
+        // Nästa körning jämförs med den egna, som är nyast. Dess nivåer är inte sparade.
+        await runCioNow();
+        out.run2 = { previous: previous(), readings: /säger inte vilka marknadsnivåer/.test(sent) };
+        const own = await latestCioDirective();
+        out.own = { source: own.source, gold: own.allocation.gold, held: own.held.advice['Guld ÖVERVIKT'], block: /allocation|regime/.test(own.conclusions) };
+        showCioMine(); out.mine = text('#cio-out .cio-strip');
+
+        // För få analyser att räkna på, och analyser från före 2026-12-09 som saknar råden.
+        aiAnalyses = []; rows = rows.slice(0, 4); cioCloudCache = null;
+        const few = await latestCioDirective(); out.few = [few.held, cioHeldText(few, 'x')];
+        rows = rows.map(x => ({ ...x, allocation: null, previous: null })); cioCloudCache = null; cioMode = 'daily';
+        await renderCioCard(true); const old = await latestCioDirective();
+        out.old = { strip: text('#cio-out .cio-strip'), card: text('#cio-out'), keys: Object.keys(old).join() };
+        return out;
+      } finally {
+        sb.from = real.from; callClaudeStream = real.claude; getApiKey = real.key; aiPick = real.pick; saveAnalysis = real.save; recordAiUsage = real.usage; cioGatherMarketData = real.gather;
+        aiAnalyses = real.analyses; cioMine = real.mine; currentUser = real.user; userSettings = real.settings; cioCloudCache = null; showCioDaily();
+      }
+    });
+    assert(r.strip === 'Regim Likviditetsåtstramning 10 av 10 analyser | Aktier Undervikt 9 av 10 analyser | Korta räntor Övervikt 10 av 10 analyser | Långa räntor Undervikt 10 av 10 analyser | ' +
+      'Guld Undervikt nytt, var neutral | Likvider Övervikt 10 av 10 analyser | Säkra dollarn Nej 10 av 10 analyser', 'kortets råd: ' + r.strip);
+    assert(/^Övervikt: Försvar 10 av 10 analyser · Hälsovård nytt, var neutral ?Undervikt: Fastigheter 10 av 10 analyser ?Inte längre med: Finans var övervikt$/.test(r.sectors), 'kortets sektorer: ' + r.sectors);
+    const h = r.directive.held;
+    assert(r.directive.gold === 'UNDERVIKT' && h.analyses === 10 && h.advice['Guld UNDERVIKT'] === 1 && h.advice['Försvar ÖVERVIKT'] === 10, 'direktivet: ' + JSON.stringify(r.directive));
+    assert(/i hur många av de 10 senaste dagliga CIO-analyserna.*Låt det inte ensamt motivera en affär/.test(r.pm) && /Låt det inte ensamt avgöra ett val/.test(r.triage), 'genomlysningen eller triagen får inte veta hur länge råden gällt');
+    assert(r.run1.previous.allocation.gold === 'UNDERVIKT' && r.run1.previous.readings.us_10y_pct === 5.02 && r.run1.readings && r.run1.news, 'knappens underlag: ' + JSON.stringify(r.run1));
+    assert(/Guld\s*Övervikt\s*nytt, var undervikt/.test(r.run1.strip) && !/allocation|"regime"/.test(r.run1.card) && r.run1.saved, 'knappens kort: ' + r.run1.card);
+    assert(r.newsQuery === '5,impact_score,400', 'knappen ska ha samma nyhetsurval som motorn: ' + r.newsQuery);
+    assert(r.run2.previous.allocation.gold === 'ÖVERVIKT' && !r.run2.previous.readings && r.run2.readings, 'andra körningen: ' + JSON.stringify(r.run2));
+    assert(/din senaste/.test(r.own.source) && r.own.gold === 'ÖVERVIKT' && r.own.held === 0 && !r.own.block && /Guld\s*Övervikt/.test(r.mine), 'egen körning som direktiv: ' + JSON.stringify([r.own, r.mine]));
+    assert(r.few[0] == null && r.few[1] === '', 'räknar på för få analyser: ' + JSON.stringify(r.few));
+    assert(r.old.strip === null && /Motorns 0/.test(r.old.card) && r.old.keys === 'source,date,age_days,conclusions', 'äldre analyser: ' + JSON.stringify(r.old));
+  });
+
   await check('promemorian döljer <screener_config> och escapar HTML', async () => {
     const html = await evaluate(`return formatMemo('### Rubrik\\nP/E < 15 **fet**\\n<screener_config>{"sectors":["Försvar"]}</screener_config>')`);
     assert(!html.includes('screener_config') && !html.includes('Försvar'), 'blocket syns i texten');
