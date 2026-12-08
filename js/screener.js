@@ -4,17 +4,25 @@
 // i tidigare filer; allt annat anropas först från init.js eller vid användning.
 
 // ══════════ SCREENER ══════════
-// Mappning från svenska filterknappar till Yahoos sektor-/industri-taxonomi.
+// Screenerns sektorer → Yahoos sektor eller bransch. desc säger vad sektorn omfattar: den visas när man
+// pekar på knappen och skickas till portföljgenomlysningen (screenerCapabilities).
 const SECTOR_MAP = {
-  'Teknik':     { sector: 'Technology' },
-  'Halvledare': { industry: 'Semiconductors' },
-  'Hälsovård':  { sector: 'Healthcare' },
-  'Finans':     { sector: 'Financial Services' },
-  'Industri':   { sector: 'Industrials' },
-  'Energi':     { sector: 'Energy' },
-  'Konsument':  { sector: 'Consumer Cyclical' },
-  'Försvar':    { industry: 'Aerospace & Defense' },
+  'Teknik':           { sector: 'Technology', desc: 'mjukvara, it-tjänster, hårdvara och elektronik, även halvledare' },
+  'Halvledare':       { industry: 'Semiconductors', desc: 'chipbolag (utrustningsbolag som ASML ligger i Teknik)' },
+  'Hälsovård':        { sector: 'Healthcare', desc: 'läkemedel, bioteknik, medicinteknik och vård' },
+  'Finans':           { sector: 'Financial Services', desc: 'banker, försäkring, kapitalförvaltning, investmentbolag och betalningar' },
+  'Industri':         { sector: 'Industrials', desc: 'verkstad, bygg, transport och företagstjänster, även försvar' },
+  'Försvar':          { industry: 'Aerospace & Defense', desc: 'flyg och försvar' },
+  'Energi':           { sector: 'Energy', desc: 'olja, gas, kol och uran (elbolag ligger i Kraftförsörjning)' },
+  'Kraftförsörjning': { sector: 'Utilities', desc: 'el, gas, vatten och förnybar elproduktion' },
+  'Råvaror':          { sector: 'Basic Materials', desc: 'gruvor, metaller, guld, kemi, skog och byggmaterial' },
+  'Konsument':        { sector: 'Consumer Cyclical', desc: 'sällanköp: bilar, kläder, handel, resor och restauranger' },
+  'Dagligvaror':      { sector: 'Consumer Defensive', desc: 'livsmedel, dryck, hushållsvaror, tobak och matbutiker' },
+  'Kommunikation':    { sector: 'Communication Services', desc: 'telekom, medier, spel och internetplattformar' },
+  'Fastigheter':      { sector: 'Real Estate', desc: 'fastighetsbolag' },
 };
+document.getElementById('sector-filters').innerHTML = ['alla', ...Object.keys(SECTOR_MAP)].map(s =>
+  `<div class="filter-chip${s === 'alla' ? ' on' : ''}" data-s="${s}" title="${s === 'alla' ? '' : escHtml(SECTOR_MAP[s].desc)}" onclick="setFilter(this,'sector',event)">${s === 'alla' ? 'Alla sektorer' : s}</div>`).join('');
 const REGION_FLAGS = { us:'🇺🇸', se:'🇸🇪', gb:'🇬🇧', de:'🇩🇪', fr:'🇫🇷', no:'🇳🇴', dk:'🇩🇰', fi:'🇫🇮',
   nl:'🇳🇱', ch:'🇨🇭', it:'🇮🇹', es:'🇪🇸', pt:'🇵🇹', be:'🇧🇪', at:'🇦🇹', ie:'🇮🇪', ca:'🇨🇦', jp:'🇯🇵' };
 
@@ -178,10 +186,18 @@ function paintFilterChips(){
   });
   mark('#region-filters', activeRegions, 'r');
   mark('#sector-filters', activeSectors, 's');
-  const hint = document.getElementById('filter-hint');
-  if(hint) hint.innerHTML = activeRegions.size > 1 || activeRegions.size === 0
+}
+
+// Raden under filtren: det man behöver veta om just det här urvalet.
+const manyMarkets = f => f.regions.length !== 1 || f.regions[0] === 'norden';
+function paintFilterHint(){
+  const f = activeFilters();
+  const noBanks = f.sectors.includes('Finans') && (f.num.maxEvEbitda != null || f.num.posFcf);
+  document.getElementById('filter-hint').innerHTML = (noBanks
+    ? '<span style="color:var(--amber)">Banker har varken EV/EBITDA eller fritt kassaflöde hos Yahoo, så de filtren tar bort alla banker. Använd P/E och ROE för Finans.</span><br>' : '') +
+    (manyMarkets(f)
     ? 'Flera marknader valda — börsvärdessorteringen blir ungefärlig eftersom bolagen redovisas i olika valutor. Ctrl/⌘-klicka för att ändra urvalet.'
-    : 'Tips: håll <b>Ctrl</b> (⌘ på Mac) för att välja flera länder eller sektorer samtidigt.';
+    : 'Tips: håll <b>Ctrl</b> (⌘ på Mac) för att välja flera länder eller sektorer samtidigt.');
 }
 
 function paintNumFilters(){
@@ -198,7 +214,7 @@ function setNumFilters(){
 function clearNumFilters(){
   numFilters = { maxPe: null, maxEvEbitda: null, minRoe: null, posFcf: false };
   paintNumFilters();
-  const o = document.getElementById('screener-origin'); if(o) o.innerHTML = '';
+  screenerOrigin = null;
   screenerPage = 0;
   loadScreener();
 }
@@ -238,26 +254,31 @@ async function fetchScreener(params) {
   return result;
 }
 
-// Frågan till /api/screener utifrån aktuella filter + sortering. Delas av tabellen och AI-triagen.
-function screenerParams(offset, size) {
+// Filtren som är inställda nu. Genomlysningens förslag (resolveScreenerConfig) har samma form.
+const activeFilters = () => ({ regions: [...activeRegions], sectors: [...activeSectors], num: numFilters });
+
+// Frågan till /api/screener för en filteruppsättning. Utan annat val: störst börsvärde först.
+function screenerQuery(f, { offset = 0, size = 50, sortField = 'intradaymarketcap', sortType = 'DESC' } = {}) {
   // Valda sektorer kan blanda Yahoos "sector" och "industry" (Halvledare är en
   // bransch) – skicka dem som två listor, proxyn OR:ar ihop dem.
-  const maps = [...activeSectors].map(s => SECTOR_MAP[s] || {});
+  const maps = f.sectors.map(s => SECTOR_MAP[s] || {});
   const params = new URLSearchParams();
   const sectorList = maps.map(m => m.sector).filter(Boolean);
   const industryList = maps.map(m => m.industry).filter(Boolean);
   if(sectorList.length) params.set('sector', sectorList.join(','));
   if(industryList.length) params.set('industry', industryList.join(','));
-  if(activeRegions.size) params.set('region', [...activeRegions].join(','));
-  for(const k of ['maxPe', 'maxEvEbitda', 'minRoe']) if(numFilters[k] != null) params.set(k, numFilters[k]);
-  if(numFilters.posFcf) params.set('posFcf', '1');
+  if(f.regions.length) params.set('region', f.regions.join(','));
+  for(const k of ['maxPe', 'maxEvEbitda', 'minRoe']) if(f.num[k] != null) params.set(k, f.num[k]);
+  if(f.num.posFcf) params.set('posFcf', '1');
   params.set('tradable', '1');  // bara börser Avanza handlar på, en rad per bolag
-  params.set('sortField', screenerSortField);
-  params.set('sortType', screenerSortType);
+  params.set('sortField', sortField);
+  params.set('sortType', sortType);
   params.set('offset', offset);
   params.set('size', size);
   return params.toString();
 }
+// Tabellens sida, i vald sortering.
+const screenerParams = (offset, size) => screenerQuery(activeFilters(), { offset, size, sortField: screenerSortField, sortType: screenerSortType });
 // Vilka filter som gäller (utan sida/sortering) – AI-triagens kort stängs när de ändras.
 const screenerFilterKey = () => JSON.stringify([[...activeRegions].sort(), [...activeSectors].sort(), numFilters]);
 
@@ -284,8 +305,10 @@ function screenerRow(q) {
     pb: q.priceToBook != null ? +q.priceToBook.toFixed(1) : null,
     eps: q.epsTrailingTwelveMonths != null ? +q.epsTrailingTwelveMonths.toFixed(2) : null,
     rating: q.averageAnalystRating || null,
-    div: q.trailingAnnualDividendYield != null ? +(q.trailingAnnualDividendYield*100).toFixed(1)
-         : (q.dividendYield != null ? +q.dividendYield.toFixed(1) : 0),
+    // trailingAnnualDividendYield delar utdelningen i rapportvalutan med kursen i handelsvalutan – Nordea
+    // i Stockholm fick 0,7 % i stället för 7,9 %. Används bara när valutorna är samma.
+    div: q.dividendYield > 0 ? +q.dividendYield.toFixed(1)
+         : (q.trailingAnnualDividendYield > 0 && q.financialCurrency === q.currency ? +(q.trailingAnnualDividendYield*100).toFixed(1) : 0),
     mcap: q.marketCap != null ? Math.round(q.marketCap/1e9) : null,
     valuta: q.currency || '',
     hi52: q.fiftyTwoWeekHigh != null ? q.fiftyTwoWeekHigh : null,
@@ -298,6 +321,8 @@ function screenerRow(q) {
 
 let screenerReload = false; // filter ändrades medan en hämtning pågick → hämta igen efteråt
 async function loadScreener() {
+  renderScreenerOrigin();
+  paintFilterHint();
   if(screenerLoading) { screenerReload = true; return; }
   screenerLoading = true;
   renderScreenerHead();
@@ -332,7 +357,7 @@ async function loadScreener() {
 }
 
 // Bakåtkompatibelt namn (kallas från navigation/init).
-function renderScreener() { loadScreener(); }
+function renderScreener() { renderCioPicks(); loadScreener(); }
 
 function paintScreener() {
   const q = (document.getElementById('name-search').value || '').toLowerCase().trim();
@@ -414,25 +439,27 @@ function analyzeSelected() {
 }
 
 // ══════════ AI-TRIAGE (Aktiescreenern) ══════════
-// Steg mellan screenern och djupanalysen: AI:n läser bruttolistan (alla bolag som
-// matchar filtren, max 150, berikade med ROE, EV/EBITDA och FCF) och vaskar fram exakt
-// `targetCount` bolag givet senaste CIO-analysen. Svaret är maskinläsbart
-// (<triage_result>) och blir kort med knapp vidare till Institutionell djupanalys.
+// Steg mellan screenern och djupanalysen: AI:n läser bruttolistan (bolagen som matchar filtren, störst
+// börsvärde först, max 150, berikade med ROE, EV/EBITDA och FCF) och vaskar fram högst `targetCount`
+// bolag mot CIO-analysen, starkaste först. Färre är ett giltigt svar, även inget alls. Svaret är
+// maskinläsbart (<triage_result>) och blir kort med knapp vidare till Institutionell djupanalys.
 // Modell + tankenivå väljs på AI-kostnader → Modeller per analys (aiPick('app-screener')).
-// Tak för bruttolistan: alla bolag som matchar filtren, men högst så här många
-// (~130 tokens och ett nyckeltalsanrop per bolag). Proxyn ger max 50 per sida.
+// Tak för bruttolistan (~140 tokens och ett nyckeltalsanrop per bolag). Proxyn ger max 50 per sida.
 const SCR_TRIAGE_GROSS = 150;
 const triageSystemPrompt = targetCount => `Du är en obarmhärtig aktieanalytiker och 'stock picker' på en institutionell fond.
 Din uppgift är att sålla marknadens brus. Du kommer att ta emot en JSON-lista med
-aktier som passerat fondens kvantitativa grundkrav (Screenern), samt vår CIO:s aktuella
-makro- och sektorallokering.
+aktier ur plattformens aktiescreener, samt vår CIO:s aktuella makro- och
+sektorallokering.
 
 UPPGIFT:
 1. Analysera bruttolistan strikt utifrån CIO:ns makrovy. Om CIO:n förespråkar defensiva
    kassaflöden, kasta ut allt cykliskt. Om CIO:n varnar för multipelkontraktion, slakta
    alla bolag med orimligt höga P/E oavsett historisk tillväxt.
-2. Välj ut EXAKT ${targetCount} bolag som uppvisar den överlägset starkaste asymmetrin
+2. Välj ut HÖGST ${targetCount} bolag som uppvisar den överlägset starkaste asymmetrin
    mellan makroekonomisk medvind och fundamental prislapp (ROE, EV/EBITDA, P/E, FCF).
+   Rangordna dem med det starkaste först.
+3. Fyll inte ut listan. Håller färre än ${targetCount} bolag måttet väljer du färre, eller
+   inget alls, och skriver varför i "note".
 
 REGEL 1: INGET BRUS.
 Du får inte skriva någon inledande text, hälsning eller övergripande sammanfattning.
@@ -440,7 +467,9 @@ Börja direkt med XML-taggen.
 
 REGEL 2: MASKINLÄSBART FORMAT.
 Din enda uppgift är att returnera ett JSON-objekt inkapslat i taggarna <triage_result>
-och </triage_result>. Arrayen "top_picks" MÅSTE innehålla exakt ${targetCount} bolag.
+och </triage_result>. Arrayen "top_picks" får innehålla högst ${targetCount} bolag, i
+rangordning. "note" är null när du valt ${targetCount} bolag, annars max två meningar om
+varför färre höll måttet.
 Följ denna exakta struktur:
 
 <triage_result>
@@ -452,30 +481,32 @@ Följ denna exakta struktur:
       "sector": "Sektor",
       "justification": "Max två krasst formulerade meningar om varför bolaget överlever din utrensning givet CIO-vyn och bolagets nyckeltal."
     }
-  ]
+  ],
+  "note": null
 }
 </triage_result>`;
 
-// Aktiva filter i klartext (till modellen och till den sparade analysen).
-function screenerFilterText() {
+// En filteruppsättning i klartext (till modellen, den sparade analysen och knapparna under genomlysningen).
+function screenerFilterText(f = activeFilters()) {
   const label = code => { const c = document.querySelector(`#region-filters [data-r="${code}"]`); return c ? c.textContent.replace(/[^\p{L}\s-]/gu, '').trim() : code; };
-  const parts = [activeRegions.size ? [...activeRegions].map(label).join(', ') : 'alla marknader',
-                 activeSectors.size ? [...activeSectors].join(', ') : 'alla sektorer'];
-  if(numFilters.maxPe != null) parts.push('P/E ≤ ' + numFilters.maxPe);
-  if(numFilters.maxEvEbitda != null) parts.push('EV/EBITDA ≤ ' + numFilters.maxEvEbitda);
-  if(numFilters.minRoe != null) parts.push('ROE ≥ ' + numFilters.minRoe + ' %');
-  if(numFilters.posFcf) parts.push('positivt fritt kassaflöde');
+  const parts = [f.regions.length ? f.regions.map(label).join(', ') : 'alla marknader',
+                 f.sectors.length ? f.sectors.join(', ') : 'alla sektorer'];
+  if(f.num.maxPe != null) parts.push('P/E ≤ ' + f.num.maxPe);
+  if(f.num.maxEvEbitda != null) parts.push('EV/EBITDA ≤ ' + f.num.maxEvEbitda);
+  if(f.num.minRoe != null) parts.push('ROE ≥ ' + f.num.minRoe + ' %');
+  if(f.num.posFcf) parts.push('positivt fritt kassaflöde');
   return parts.join(' · ');
 }
 
-// Bruttolistan: alla bolag som matchar filtren (i vald sortering, högst
-// SCR_TRIAGE_GROSS), berikade med nyckeltalen prompten kräver – screenerns egna rader
-// saknar ROE, EV/EBITDA och FCF. Returnerar { list, total } (total = hur många som matchar).
-async function triageGrossList(onProgress) {
+// Bruttolistan: bolagen som matchar filtren, störst börsvärde först hur tabellen än är sorterad (högst
+// SCR_TRIAGE_GROSS), berikade med nyckeltalen prompten kräver – screenerns egna rader saknar ROE,
+// EV/EBITDA och FCF – samt nästa rapportdatum och vår senaste djupanalys.
+// Returnerar { list, quotes, total, missing }: total = hur många som matchar, missing = bolag utan nyckeltal.
+async function triageGrossList(onProgress, filters = activeFilters()) {
   const byTicker = new Map();
   let total = 0;
   for(let offset = 0; offset < SCR_TRIAGE_GROSS; offset += 50) {
-    const r = await fetchScreener(screenerParams(offset, 50));
+    const r = await fetchScreener(screenerQuery(filters, { offset, size: 50 }));
     total = r.total || total;
     const page = r.quotes || [];
     page.forEach(q => { if(q.symbol && !byTicker.has(q.symbol)) byTicker.set(q.symbol, q); });
@@ -484,39 +515,86 @@ async function triageGrossList(onProgress) {
   const quotes = [...byTicker.values()].slice(0, SCR_TRIAGE_GROSS);
   if(onProgress) onProgress(quotes.length, total);
   const fund = {};
-  for(let i = 0; i < quotes.length; i += 8) {
-    await Promise.all(quotes.slice(i, i + 8).map(async q => { fund[q.symbol] = await fetchFundamentals(q.symbol); }));
-  }
-  return { total: Math.max(total, quotes.length), quotes, list: quotes.map(q => triageData(q, fund[q.symbol])) };
+  const load = async list => {
+    for(let i = 0; i < list.length; i += 8) await Promise.all(list.slice(i, i + 8).map(async q => { fund[q.symbol] = await fetchFundamentals(q.symbol); }));
+  };
+  const [reports] = await Promise.all([nextReports(quotes.map(q => q.symbol)), loadDecisions(), load(quotes)]);
+  await load(quotes.filter(q => !fund[q.symbol])); // Yahoo nekar ibland – de flesta kommer på andra försöket
+  const list = quotes.map(q => {
+    const deep = latestDeepVerdict(q.symbol);
+    return { ...triageData(q, fund[q.symbol]), next_report: reports[q.symbol] || null,
+      ...(deep ? { previous_deep_analysis: { date: String(deep.created_at).slice(0, 10), action: deep.action } } : {}) };
+  });
+  return { total: Math.max(total, quotes.length), quotes, list, missing: list.filter(x => x.fundamentals_missing).length };
 }
+
+// Nästa rapportdatum per ticker ur motorns kalender: "2026-12-17", eller "2026-12-17 (preliminärt)".
+async function nextReports(tickers) {
+  const out = {};
+  if(!cloudEnabled || !sb || !tickers.length) return out;
+  try {
+    const { data } = await sb.from('earnings_calendar').select('ticker,report_date,estimate').in('ticker', tickers)
+      .gte('report_date', new Date().toLocaleDateString('sv-SE')).order('report_date', { ascending: true });
+    for(const r of data || []) if(!out[r.ticker]) out[r.ticker] = r.report_date + (r.estimate ? ' (preliminärt)' : '');
+  } catch(e) {}
+  return out;
+}
+
+// Banker och försäkringsbolag arbetar med kundernas pengar, så EV/EBITDA, fritt kassaflöde och nettoskuld
+// säger inget om dem. De får P/B i stället. (Försäkringsförmedlare är vanliga tjänstebolag.)
+const BANK_OR_INSURER = /^(Banks|Insurance(?! Brokers))/i;
 
 // Ett bolags rad i bruttolistan (det AI:n läser och korten visar): Yahoo-quote + fundamenta.
 function triageData(q, f) {
   f = f || {};
-  const cur = q.currency || f.currency || null;
+  const cur = q.currency || f.currency || null, bank = BANK_OR_INSURER.test(f.industry || '');
   const netDebt = (f.debt != null && f.cash != null) ? f.debt - f.cash : null;
   return {
     ticker: q.symbol, name: q.longName || q.shortName || q.symbol,
     sector: f.sector || q.sector || null, industry: f.industry || null,
     market: (q.market || '').split('_')[0] || null, currency: cur,
     market_cap_bn: q.marketCap != null ? deepR1(q.marketCap / 1e9) : null,
-    pe_ttm: deepR1(q.trailingPE), pe_forward: deepR1(q.forwardPE), ev_ebitda: deepR1(f.evEbitda),
+    pe_ttm: deepR1(q.trailingPE), pe_forward: deepR1('forwardPe' in f ? f.forwardPe : q.forwardPE), ev_ebitda: bank ? null : deepR1(f.evEbitda),
     roe_pct: deepR1(f.roe), operating_margin_pct: deepR1(f.opMargin), revenue_growth_pct: deepR1(f.revenueGrowth),
-    fcf_mn: deepMn(f.fcf), fcf_yield_pct: deepR1(f.fcfYield),
-    net_debt_to_ebitda: (netDebt != null && f.ebitda > 0) ? deepR2(netDebt / f.ebitda) : null,
+    fcf_mn: bank ? null : deepMn(f.fcf), fcf_yield_pct: bank ? null : deepR1(f.fcfYield),
+    net_debt_to_ebitda: (!bank && netDebt != null && f.ebitda > 0) ? deepR2(netDebt / f.ebitda) : null,
+    ...(f.sector === 'Financial Services' ? { price_to_book: deepR2(f.pb) } : {}),
     dividend_yield_pct: deepR2(f.div), chg_52w_pct: deepR1(q.fiftyTwoWeekChangePercent),
     price: q.regularMarketPrice != null ? q.regularMarketPrice : null,
-    ...(f.evEbitda == null && f.currencyNote ? { currency_note: f.currencyNote } : {}) // varför EV/EBITDA saknas
+    ...(!bank && f.evEbitda == null && f.currencyNote ? { currency_note: f.currencyNote } : {}), // varför EV/EBITDA saknas
+    ...(['roe', 'evEbitda', 'fcf', 'opMargin', 'revenueGrowth'].every(k => f[k] == null) ? { fundamentals_missing: true } : {})
   };
 }
 
+// Användarmeddelandet: hur listan togs fram, hur fälten ska läsas och själva underlaget.
+function triageUserMessage({ filters, origin, gross, total, missing, cio }) {
+  const today = new Date().toLocaleDateString('sv-SE', { year:'numeric', month:'long', day:'numeric' });
+  const n = filters.num, byNumbers = n.maxPe != null || n.maxEvEbitda != null || n.minRoe != null || n.posFcf;
+  return `Dagens datum: ${today}.
+
+Så togs gross_list fram:
+- Filter i aktiescreenern: ${screenerFilterText(filters)}.${byNumbers ? '' : ' Inga nyckeltalsfilter är satta, så listan är inte förgallrad på pris eller kvalitet.'}${origin ? `\n- Filtren kommer från ${origin}.` : ''}
+- ${total > gross.length ? `Ungefär ${total} bolag matchar. Listan är de ${gross.length} med störst börsvärde` : `Listan är alla ${gross.length} bolag som matchar, störst börsvärde först`}.${manyMarkets(filters) ? ' Börsvärdena är i lokal valuta, så ordningen mellan länder är ungefärlig.' : ''} Ordningen säger inget om kvalitet.${missing ? `\n- Nyckeltalen saknas för ${missing} av bolagen (fundamentals_missing). Välj ett sådant bara om resten av raden räcker, och säg det i motiveringen.` : ''}
+
+Om underlaget:
+- Välj bara bland bolagen i gross_list och ange ticker exakt som där. Samma bolag kan stå med flera aktieslag (t.ex. A och B): välj högst ett av dem.
+- Fält som slutar på _mn är belopp i miljoner i bolagets rapportvaluta; market_cap_bn är miljarder i handelsvalutan.
+- Multiplar och yield är jämförbara mellan bolagen: plattformen har räknat om dem när ett bolag rapporterar i en annan valuta än aktien handlas i. currency_note säger varför ett sådant tal saknas.
+- EV/EBITDA, kassaflöde och nettoskuld gäller inte banker och försäkringsbolag (industry börjar med Banks eller Insurance, utom Insurance Brokers), så de fälten är null där. Bedöm dem på price_to_book mot ROE, på P/E och på utdelning. Var försiktig med samma mått för andra långivare och för investmentbolag.
+- next_report är nästa rapportdatum. Ligger det inom två veckor: nämn det i motiveringen, eftersom rapporten kan ändra bilden.
+- previous_deep_analysis är vår senaste djupanalys av bolaget (KÖP, AVVAKTA eller SÄLJ) och dess datum. Väljer du ett bolag som fick AVVAKTA eller SÄLJ ska motiveringen säga varför det ändå platsar.
+- cio_directive är slutsatserna ur CIO-analysen som ska följas, och age_days hur gammal den är. Är den null finns ingen – välj då utifrån nyckeltalen.
+- null betyder att datan saknas. Hitta inte på siffror.
+
+<underlag>
+${JSON.stringify({ cio_directive: cio, gross_list: gross }, null, 1)}
+</underlag>`;
+}
+
+// → { picks, note }, eller null när svaret inte går att läsa. En tom lista är ett giltigt svar.
 function parseTriageResult(text) {
-  const m = (text || '').match(/<triage_result>\s*([\s\S]*?)\s*<\/triage_result>/);
-  if(!m) return null;
-  try {
-    const j = JSON.parse(m[1].replace(/^```(?:json)?\s*/, '').replace(/\s*```$/, ''));
-    return Array.isArray(j && j.top_picks) ? j.top_picks : null;
-  } catch(e) { return null; }
+  const j = parseTagJson(text, 'triage_result');
+  return j && Array.isArray(j.top_picks) ? { picks: j.top_picks, note: typeof j.note === 'string' ? j.note : '' } : null;
 }
 
 function closeTriage() {
@@ -531,7 +609,7 @@ async function triageDeep(ticker, name) {
   if(currentTicker === ticker) runDeepAnalysis();
 }
 
-// Triagens val i tabellen: ✦ + rangordning (1 = AI:ns främsta val), 0 = inte vald.
+// Triagens val i tabellen: ✦ + AI:ns rangordning (1 = starkast), 0 = inte vald.
 function triagePickRank(ticker) {
   if(!triageState) return 0;
   return triageState.picks.findIndex(p => p.ticker === ticker) + 1;
@@ -545,10 +623,11 @@ function renderTriageCards() {
   const signed = (label, v) => v != null ? `${label} ${v >= 0 ? '+' : '−'}${fmtSekNum(Math.abs(v), 0)} %` : null;
   const cards = s.picks.map((p, i) => {
     const g = p.data, nm = escQuote(p.name || g.name), tk = escQuote(p.ticker);
-    const kpis = [kpi('P/E', g.pe_ttm), kpi('EV/EBITDA', g.ev_ebitda), kpi('ROE', g.roe_pct, ' %'), kpi('FCF-yield', g.fcf_yield_pct, ' %')].filter(Boolean).join(' · ');
+    const kpis = [kpi('P/E', g.pe_ttm), kpi('EV/EBITDA', g.ev_ebitda), kpi('P/B', g.price_to_book), kpi('ROE', g.roe_pct, ' %'), kpi('FCF-yield', g.fcf_yield_pct, ' %')].filter(Boolean).join(' · ');
     const more = [kpi('Fwd P/E', g.pe_forward), signed('52 v', g.chg_52w_pct), signed('Oms.tillväxt', g.revenue_growth_pct),
       kpi('Nettoskuld/EBITDA', g.net_debt_to_ebitda, 'x'), kpi('Utd.', g.dividend_yield_pct, ' %'),
-      g.market_cap_bn != null ? `Börsvärde ${fmtSekNum(g.market_cap_bn, 0)} md ${escHtml(g.currency || '')}` : null].filter(Boolean).join(' · ');
+      g.market_cap_bn != null ? `Börsvärde ${fmtSekNum(g.market_cap_bn, 0)} md ${escHtml(g.currency || '')}` : null,
+      g.next_report ? `Rapport ${new Date(g.next_report.slice(0, 10)).toLocaleDateString('sv-SE', { day: 'numeric', month: 'short' })}${/prel/.test(g.next_report) ? ' (prel.)' : ''}` : null].filter(Boolean).join(' · ');
     const [bg, tc] = sectorColors[p.sector] || ['rgba(100,100,100,0.15)', '#888'];
     const verdict = verdictBadge(p.ticker);
     return `<div class="card triage-card">
@@ -574,13 +653,13 @@ function renderTriageCards() {
       <div style="font-size:13px"><b>✦ AI-triage: ${s.picks.length} av ${s.grossCount} bolag</b>${when}
         <span class="muted" style="font-size:12px">· ${escHtml(s.filters)} · ${escHtml(cio)}</span></div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
-        <button class="ghost-btn" id="triage-only-btn" onclick="setTriageOnly(!triageOnly)">${triageOnly ? 'Visa hela listan' : '✦ Visa bara triagens val'}</button>
+        ${s.picks.length ? `<button class="ghost-btn" id="triage-only-btn" onclick="setTriageOnly(!triageOnly)">${triageOnly ? 'Visa hela listan' : '✦ Visa bara triagens val'}</button>` : ''}
         <button class="ghost-btn" onclick="closeTriage()">× Stäng korten</button>
       </div>
     </div>
-    ${s.note ? `<div class="info-msg">${escHtml(s.note)}</div>` : ''}
+    ${s.note ? `<div class="info-msg" style="white-space:pre-line">${escHtml(s.note)}</div>` : ''}
     <div class="triage-grid">${cards}</div>
-    <div class="deep-meta" style="margin-top:0;margin-bottom:14px">${s.restored ? 'Hämtad ur Sparade analyser – kurser och nyckeltal är dagens' : 'Sparad i Sparade analyser · ' + escHtml(s.costMeta)} · ${triageOnly ? 'listan nedan visar bara triagens val' : 'triagens val är markerade med ✦ i listan nedan'}</div>`;
+    <div class="deep-meta" style="margin-top:0;margin-bottom:14px">${s.restored ? 'Hämtad ur Sparade analyser – kurser och nyckeltal är dagens' : 'Sparad i Sparade analyser · ' + escHtml(s.costMeta)}${!s.picks.length ? '' : ' · ' + (triageOnly ? 'listan nedan visar bara triagens val' : 'triagens val är markerade med ✦ i listan nedan')}</div>`;
 }
 
 // ✦ Visa bara triagens val: tabellen visar de utvalda bolagen (i AI:ns ordning, tills du
@@ -604,7 +683,8 @@ async function setTriageOnly(on) {
 
 // ── ✦ Visa senaste triagen: senaste "AI-triage: …" i Sparade analyser (lokalt + molnet) blir
 // kort och lista igen, med dagens kurser och nyckeltal – utan att köra om AI:n.
-// Den sparade texten har formen "1. **Namn (TICKER)**, Sektor – motivering" per bolag.
+// Den sparade texten: rubrik och filter, ev. kommentarer, "1. **Namn (TICKER)**, Sektor – motivering" per
+// bolag och sist hela bruttolistans tickers i ett dolt block (<gross_list>).
 function parseSavedTriage(a) {
   if(!a || !/^AI-triage:/.test(a.title || '')) return null;
   const picks = [];
@@ -612,9 +692,11 @@ function parseSavedTriage(a) {
     const m = line.match(/^\d+\.\s+\*\*(.+)\s+\(([^()]+)\)\*\*,\s*(.*?)\s+–\s+(.*)$/);
     if(m) picks.push({ ticker: m[2].trim(), name: m[1].trim(), sector: m[3] === '–' ? null : m[3], justification: m[4] });
   }
-  if(!picks.length) return null;
+  if(!picks.length && !/^AI-triage: 0 av /.test(a.title)) return null; // 0 av N = inget bolag höll måttet
+  const notes = String(a.answer).split(/\n{2,}/)[1] || '';
   const t = a.title.match(/av (\d+) bolag(?: \((.*)\))?$/), c = String(a.answer).match(/(CIO-direktiv: .*|utan CIO-direktiv)$/m);
-  return { ts: a.ts, picks, grossCount: t ? +t[1] : picks.length, filters: (t && t[2]) || '', cioText: c ? c[1] : '' };
+  return { ts: a.ts, picks, grossCount: t ? +t[1] : picks.length, filters: (t && t[2]) || '', cioText: c ? c[1] : '',
+    note: /^(\d+\. \*\*|<gross_list>)/.test(notes) ? '' : notes };
 }
 async function lastSavedTriage() {
   const list = aiAnalyses.filter(a => /^AI-triage:/.test(a.title || ''));
@@ -645,7 +727,7 @@ function quoteFromSummary(symbol, res) {
     trailingPE: raw(sd.trailingPE), forwardPE: first(raw(sd.forwardPE), raw(ks.forwardPE)), priceToBook: raw(ks.priceToBook),
     epsTrailingTwelveMonths: raw(ks.trailingEps), epsForward: raw(ks.forwardEps),
     trailingAnnualDividendYield: raw(sd.trailingAnnualDividendYield), dividendYield: pct(sd.dividendYield),
-    marketCap: first(raw(pr.marketCap), raw(sd.marketCap)),
+    marketCap: first(raw(pr.marketCap), raw(sd.marketCap)), financialCurrency: fd.financialCurrency || null,
     averageAnalystRating: rec != null ? `${rec.toFixed(1)} - ${YAHOO_REC[fd.recommendationKey] || ''}` : null };
 }
 
@@ -659,20 +741,20 @@ async function showLastTriage() {
     if(!live()) return;
     if(!saved) { out.innerHTML = '<div class="info-msg">Ingen sparad AI-triage hittades. Kör en triage först – den sparas i Sparade analyser.</div>'; return; }
     memoStatus(out, `Hämtar dagens kurser och nyckeltal för ${saved.picks.length} bolag…`);
-    const got = {};
+    const got = {}, reports = await nextReports(saved.picks.map(p => p.ticker));
     for(let i = 0; i < saved.picks.length; i += 8) {
       await Promise.all(saved.picks.slice(i, i + 8).map(async p => {
         const f = await fetchFundamentals(p.ticker);
-        if(f && f.summary) { const q = quoteFromSummary(p.ticker, f.summary); got[p.ticker] = { q, data: triageData(q, f) }; }
+        if(f && f.summary) { const q = quoteFromSummary(p.ticker, f.summary); got[p.ticker] = { q, data: { ...triageData(q, f), next_report: reports[p.ticker] || null } }; }
       }));
     }
     if(!live()) return;
     const picks = saved.picks.map(p => ({ ...p, data: got[p.ticker] ? got[p.ticker].data : { ticker: p.ticker, name: p.name } }));
     const missing = saved.picks.length - Object.keys(got).length;
     triageState = { key: screenerFilterKey(), picks, grossCount: saved.grossCount, filters: saved.filters, cio: null, cioText: saved.cioText,
-      costMeta: '', restored: saved.ts, note: missing ? `Kurser saknas för ${missing} av bolagen – de syns bara som kort.` : '',
+      costMeta: '', restored: saved.ts, note: [saved.note, missing && `Kurser saknas för ${missing} av bolagen – de syns bara som kort.`].filter(Boolean).join('\n'),
       rows: saved.picks.filter(p => got[p.ticker]).map(p => screenerRow(got[p.ticker].q)) };
-    await setTriageOnly(true);
+    await setTriageOnly(picks.length > 0);
   } catch(e) {
     if(live()) out.innerHTML = `<div class="error-msg">Kunde inte visa senaste triagen: ${escHtml(e.message)}</div>`;
   } finally { if(btn) btn.disabled = false; }
@@ -686,69 +768,70 @@ async function runTriage() {
     return;
   }
   const targetCount = Math.max(1, Math.min(15, Number(document.getElementById('triage-count').value) || 5));
-  const id = ++triageRunId, live = () => id === triageRunId;
-  const key = screenerFilterKey(), filters = screenerFilterText();
+  const id = ++triageRunId, live = () => id === triageRunId; // "Visa senaste triagen" kan ta över rutan
+  const filters = activeFilters(), key = screenerFilterKey(), filterText = screenerFilterText(filters), origin = screenerOriginText();
   const status = txt => { if(live()) memoStatus(out, txt); };
-  const fail = msg => { if(live()) { out.innerHTML = `<div class="error-msg">${msg}</div>`; btn.disabled = false; btn.textContent = '✦ Kör AI-triage'; } };
+  const idle = label => { btn.disabled = false; btn.textContent = label; };
+  const stop = (cls, msg) => { if(live()) out.innerHTML = `<div class="${cls}">${msg}</div>`; idle('✦ Kör AI-triage'); };
+  const fail = msg => stop('error-msg', msg);
   btn.disabled = true; btn.textContent = '✦ Vaskar…';
 
-  status('Hämtar bruttolistan – alla bolag som matchar filtren…');
-  let grossRes, cio;
+  status('Hämtar bruttolistan – bolagen som matchar filtren, störst börsvärde först…');
+  const cio = await latestCioDirective();
+  if(!cioAgeOk(cio)) return stop('info-msg', CIO_AGE_STOP);
+  let grossRes;
   try {
-    [grossRes, cio] = await Promise.all([
-      triageGrossList((n, total) => status(`Hämtar ROE, EV/EBITDA och FCF för ${n} bolag${total > n ? ` (de ${n} första av ≈${total} som matchar – taket är ${SCR_TRIAGE_GROSS})` : ''}…`)),
-      latestCioDirective()
-    ]);
+    grossRes = await triageGrossList((n, total) => status(`Hämtar ROE, EV/EBITDA och FCF för ${n} bolag${total > n ? ` (de ${n} största av ≈${total} som matchar – taket är ${SCR_TRIAGE_GROSS})` : ''}…`), filters);
   } catch(e) { return fail('Kunde inte hämta bruttolistan: ' + escHtml(e.message)); }
-  const gross = grossRes.list;
+  const { list: gross, total, missing = 0 } = grossRes;
   if(!gross.length) return fail('Inga bolag matchar filtren – vidga urvalet och försök igen.');
-  const capped = grossRes.total > gross.length;
+  const missingText = missing ? `Nyckeltalen saknas för ${missing} av ${gross.length} bolag i bruttolistan.` : '';
+  if(missing > gross.length / 3 && !confirm(`${missingText} Troligen svarar inte Yahoo som det ska just nu, och urvalet blir sämre.\n\nOK = kör ändå  ·  Avbryt = försök igen om en stund`))
+    return stop('info-msg', `Avbrutet, inget AI-anrop gjordes. ${missingText} Försök igen om en stund.`);
   const target = Math.min(targetCount, gross.length);
-  status(`AI:n vaskar fram ${target} av ${gross.length} bolag${capped ? ` (≈${grossRes.total} matchar, de ${gross.length} första i vald sortering tas med)` : ''} ${cio ? 'mot CIO-direktivet' : '(ingen CIO-analys hittades – kör den på Översikt för ett skarpare urval)'} – modellen tänker innan den svarar…`);
+  status(`AI:n vaskar fram högst ${target} av ${gross.length} bolag${total > gross.length ? ` (de största av ≈${total} som matchar)` : ''} ${cio ? 'mot CIO-direktivet' : '(ingen CIO-analys hittades – kör den på Översikt för ett skarpare urval)'} – modellen tänker innan den svarar… ${missingText}`);
 
-  const today = new Date().toLocaleDateString('sv-SE', { year:'numeric', month:'long', day:'numeric' });
-  const user = `Dagens datum: ${today}. Screenerns filter: ${filters}.
-
-Om underlaget:
-- gross_list är bolagen som matchar filtren (${gross.length} st). Välj bara bland dem och ange ticker exakt som i listan.
-- Fält som slutar på _mn är belopp i miljoner i bolagets rapportvaluta; market_cap_bn är miljarder i handelsvalutan.
-- Multiplar och yield är jämförbara mellan bolagen: plattformen har räknat om dem när ett bolag rapporterar i en annan valuta än aktien handlas i. currency_note säger varför ett sådant tal saknas.
-- cio_directive är slutsatserna ur den senaste CIO-analysen. Är den null finns ingen – välj då utifrån nyckeltalen.
-- null betyder att datan saknas. Hitta inte på siffror.
-
-<underlag>
-${JSON.stringify({ cio_directive: cio, gross_list: gross }, null, 1)}
-</underlag>`;
   const pick = await aiPick('app-screener');
-  const body = { ...pick.request(AI_LONG_OUTPUT), system: triageSystemPrompt(target), messages: [{ role: 'user', content: user }] };
+  const body = { ...pick.request(AI_LONG_OUTPUT), system: triageSystemPrompt(target),
+    messages: [{ role: 'user', content: triageUserMessage({ filters, origin, gross, total, missing, cio }) }] };
   const result = await callClaudeStream(body);
   const costMeta = logAiRun('screener_triage', pick.model, result.usage); // även ett oläsbart svar har kostat
   const paid = costMeta ? `<div style="margin-top:6px;font-family:var(--mono);font-size:11px">${escHtml(costMeta)}</div>` : '';
   if(result.error) return fail('API-fel: ' + escHtml(result.error.message || result.error.type || 'okänt fel') + paid);
 
-  const raw = parseTriageResult(result.text);
-  if(!raw) return fail((result.stop_reason === 'max_tokens' ? escHtml(aiCutText('app-screener', body)) : 'AI:n svarade inte med ett giltigt urval. Försök igen.') + paid);
+  const res = parseTriageResult(result.text);
+  if(!res) return fail((result.stop_reason === 'max_tokens' ? escHtml(aiCutText('app-screener', body)) : 'AI:n svarade inte med ett giltigt urval. Försök igen.') + paid);
   const byTicker = new Map(gross.map(g => [g.ticker.toUpperCase(), g]));
   const seen = new Set();
-  const picks = raw.map(p => ({ ...p, data: byTicker.get(String(p.ticker || '').trim().toUpperCase()) }))
-    .filter(p => p.data && !seen.has(p.data.ticker) && seen.add(p.data.ticker))
+  const known = res.picks.map(p => ({ ...p, data: byTicker.get(String(p.ticker || '').trim().toUpperCase()) })).filter(p => p.data);
+  const picks = known.filter(p => !seen.has(p.data.ticker) && seen.add(p.data.ticker))
     .map(p => ({ ...p, ticker: p.data.ticker }))
     .slice(0, target);
-  if(!picks.length) return fail('AI:ns urval matchade inga bolag i bruttolistan. Försök igen.' + paid);
+  if(res.picks.length && !picks.length) return fail('AI:ns urval matchade inga bolag i bruttolistan. Försök igen.' + paid);
 
-  const note = picks.length < target ? `AI:n levererade ${picks.length} giltiga bolag av ${target} begärda (övriga fanns inte i bruttolistan).` : '';
-  saveAnalysis({ ts: Date.now(), title: `AI-triage: ${picks.length} av ${gross.length} bolag (${filters})`, model: pick.model, cost: costMeta,
-    answer: `### AI-triage: ${picks.length} av ${gross.length} bolag\nFilter: ${filters} · ${cio ? `CIO-direktiv: ${cio.source} (${cio.date})` : 'utan CIO-direktiv'}\n\n` +
-      picks.map((p, i) => `${i + 1}. **${p.name || p.data.name} (${p.ticker})**, ${p.sector || p.data.sector || '–'} – ${p.justification || ''}`).join('\n') });
+  const oneLine = s => String(s || '').replace(/\s+/g, ' ').trim();
+  const notes = [
+    !picks.length && 'Inget bolag i bruttolistan höll måttet enligt AI:n.',
+    res.note && 'AI:ns kommentar: ' + oneLine(res.note),
+    known.length < res.picks.length && `${res.picks.length - known.length} av AI:ns val fanns inte i bruttolistan och togs bort.`,
+    missingText
+  ].filter(Boolean);
+  const title = `AI-triage: ${picks.length} av ${gross.length} bolag (${filterText})`;
+  saveAnalysis({ ts: Date.now(), title, model: pick.model, cost: costMeta, answer: [
+    `### AI-triage: ${picks.length} av ${gross.length} bolag\nFilter: ${filterText} · ${cio ? `CIO-direktiv: ${cio.source} (${cio.date})` : 'utan CIO-direktiv'}`,
+    [...notes, origin && `Filtren kom från ${origin}.`].filter(Boolean).join('\n'),
+    picks.map((p, i) => `${i + 1}. **${p.name || p.data.name} (${p.ticker})**, ${p.sector || p.data.sector || '–'} – ${oneLine(p.justification)}`).join('\n'),
+    `<gross_list>${JSON.stringify(gross.map(g => g.ticker))}</gross_list>` // allt AI:n valde bland – till uppföljningen
+  ].filter(Boolean).join('\n\n') });
   // Urvalet till beslutsloggen (AI:ns träffsäkerhet) – varje kort är en köpkandidat.
-  recordDecisions('triage', `AI-triage: ${picks.length} av ${gross.length} bolag (${filters})`, picks.map(p => ({
+  recordDecisions('triage', title, picks.map(p => ({
     ticker: p.ticker, name: p.name || p.data.name, action: 'KANDIDAT', price: p.data.price, currency: p.data.currency, note: p.justification })));
+  idle('↻ Kör ny AI-triage');
   if(!live()) return;
   const quoteBy = new Map(grossRes.quotes.map(q => [q.symbol, q]));
-  triageState = { key, picks, grossCount: gross.length, filters, cio, costMeta, note,
+  triageState = { key, picks, grossCount: gross.length, filters: filterText, cio, costMeta, note: notes.join('\n'),
     rows: picks.filter(p => quoteBy.has(p.ticker)).map(p => screenerRow(quoteBy.get(p.ticker))) };
   triageOnly = false;
   renderTriageCards();
   if(screenerResults.length) paintScreener(); // ✦-markera triagens val i listan
-  btn.disabled = false; btn.textContent = '↻ Kör ny AI-triage';
 }

@@ -153,11 +153,16 @@ async function renderAnalyses(){
         <div><div style="font-weight:600">${escHtml(a.title||'Analys')}</div><div style="font-size:11px;color:var(--text3)">${d} · ${escHtml((a.model||'').replace('claude-',''))}</div></div>
         <button class="wl-remove" title="Ta bort" onclick="event.stopPropagation();deleteAnalysis('${key}')" style="opacity:.6">×</button>
       </div>
-      <div id="an-${key}" style="display:none;margin-top:10px;padding-top:10px;border-top:1px solid var(--border)"><div class="memo">${formatMemo(a.answer||'')}</div>${screenerPanelHtml(a.answer||'', key)}</div>
+      <div id="an-${key}" style="display:none;margin-top:10px;padding-top:10px;border-top:1px solid var(--border)"><div class="memo">${formatMemo(a.answer||'')}</div>${screenerPanelHtml(a.answer||'', key, a)}</div>
     </div>`;
   }).join('');
 }
-function toggleAnalysis(key){ const el = document.getElementById('an-' + key); if(el) el.style.display = el.style.display === 'none' ? 'block' : 'none'; }
+function toggleAnalysis(key){
+  const el = document.getElementById('an-' + key);
+  if(!el) return;
+  el.style.display = el.style.display === 'none' ? 'block' : 'none';
+  if(el.style.display === 'block') fillScreenerCounts(el);
+}
 async function deleteAnalysis(key){
   if(key[0] === 'c'){ const id = key.slice(1); if(sb && currentUser){ try { await sb.from('analyses').delete().eq('id', id); } catch(e){} } }
   else { const ts = Number(key.slice(1)); aiAnalyses = aiAnalyses.filter(a => a.ts !== ts); saveAnalysesLocal(); }

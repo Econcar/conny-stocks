@@ -9,6 +9,47 @@ Nyast först. Poster som ångrats stryks inte — de får en rad om vad som ersa
 
 ---
 
+### 2026-12-08 · Flera filteruppsättningar, triagen får välja färre, valbar CIO-analys, egna inställningar i molnet
+
+**Filter:** genomlysningen får föreslå upp till fyra filteruppsättningar (`sets` i
+`<screener_config>`) i stället för en. Banker behöver andra trösklar än verkstadsbolag, och med en enda
+uppsättning slogs kraven ihop. Yahoo saknar EV/EBITDA och fritt kassaflöde för banker, så de filtren tog
+bort alla banker även när genomlysningen bad om just banker. Underlaget säger nu det i klartext. Sparade
+genomlysningar i det gamla formatet går fortfarande att använda.
+
+**Triagen:** "exakt N bolag" är "högst N, starkaste först", och modellen får svara att inget håller.
+Bruttolistan är alltid de största efter börsvärde, oavsett hur tabellen är sorterad, så att urvalet inte
+beror på senaste klicket. Banker och försäkringsbolag bedöms på P/B, ROE och P/E. Hela bruttolistans
+tickers sparas med triagen, för att valen ska kunna jämföras med det som valdes bort.
+**Kostnad:** små bolag utanför de 150 största ses aldrig om filtren är vida.
+
+**Systemprompterna** för genomlysningen och triagen är ändrade i de delar som styr svarsformatet.
+Principen från 2026-10-03 (systemprompten är ordagrann, tillägg görs i användarmeddelandet) gäller i
+övrigt. "Exakt N" och ett format med en uppsättning går inte att motsäga i användarmeddelandet utan att
+modellen får två olika order.
+
+**CIO-analysen** som styr går att välja: den nyaste, motorns dagliga eller din egen. Är den äldre än en
+gräns (3 dagar som standard) frågar appen innan något AI-anrop görs. Ingen hård spärr, för en äldre
+analys kan vara rätt val när marknaden är stängd.
+
+**`user_settings`** (`supabase-user-settings.sql`) håller kassan, importdatumet, Avanzas värden vid
+importen och CIO-valet. En rad per nyckel med ett JSON-värde och en tidsstämpel, så att nästa inställning
+inte kräver en ny tabell. Nyast gäller när två enheter skiljer sig åt. Jämförelsen med Avanzas värden görs
+bara importdagen, eftersom vanliga kursrörelser annars ser ut som felaktiga tickers.
+
+**Forward P/E och P/B** räknas om när Yahoo har delat kursen i kronor med ett tal i rapportvalutan (Nordea
+i Stockholm: forward P/E 132 i stället för 11,7). Yahoo säger inte vilken valuta som använts, så den
+avgörs mot ett tal utan valuta: forward P/E mot P/E, och P/B mot P/E × ROE. Regeln prövades på 156 bolag.
+P/B kunde fastställas för 127 av 151, resten lämnas tomma. **Kostnad:** faller vinsten till under en
+tredjedel i ett bolag där en enhet rapportvaluta är runt tio kronor kan forward P/E rättas av misstag.
+
+**Yahoos crumb** delas mellan Cloudflares maskiner via Cache API (`functions/lib/yahoo-auth.js`). En
+maskin som Yahoo stryper kan låna en annans i stället för att svara med tomma nyckeltal. Valt framför KV
+för att slippa en bindning som måste sättas upp för hand. **Kostnad:** delningen gäller inom ett
+datacenter.
+
+---
+
 ### 2026-12-08 · Appen räknar om multiplar, kapade CIO-analyser sparas inte, luckor i underlaget syns
 
 **Valuta:** när ett bolag rapporterar i en annan valuta än aktien handlas i räknar appen om EV,
@@ -17,7 +58,8 @@ kronor med EBITDA i dollar, så AstraZeneca i Stockholm fick EV/EBITDA 144,6 i s
 talet gick vidare till AI-triagen och djupanalysen. Principen är densamma som 2026-07-11: appen
 räknar, AI:n tolkar. Saknas växelkursen eller ett av talen blir multipeln tom, och underlaget säger
 varför. **Kostnad:** P/B utelämnas för de här bolagen. Yahoos eget kapital per aktie är ibland i
-rapportvalutan och ibland i handelsvalutan, så felet går inte att räkna bort.
+rapportvalutan och ibland i handelsvalutan, så felet går inte att räkna bort. *(Ersatt samma dag: det
+går att avgöra vilken valuta det är, se posten ovanför.)*
 
 **Kapade svar:** motorn sparar en CIO-analys bara om modellen själv avslutat den och sektion 7 finns
 med. Annars ligger den förra kvar, och körningen blir röd i GitHub. Resten av AI-flödet följer den

@@ -68,6 +68,15 @@ test('strypt utan något att låna: felet säger varför, och nästa anrop efter
   await assert.rejects((await machine())(DATA), /gav ingen cookie/);
 });
 
+test('strypt, men en annan maskin hinner dela sitt par medan den väntar', async () => {
+  await (await machine())(DATA);
+  const [entry] = shared;
+  shared.clear(); throttle(); calls = [];
+  setTimeout(() => shared.set(...entry), 100);
+  assert.equal((await (await machine())(DATA)).via, 'shared');
+  assert.deepEqual(calls, ['cookie', 'crumb query1', 'crumb query2', 'data abc.DEF/123']);
+});
+
 test('när paret slutar gälla hämtas ett nytt, som delas vidare', async () => {
   const a = await machine(), b = await machine();
   await a(DATA); await b(DATA);

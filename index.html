@@ -166,15 +166,7 @@
         <div class="filter-chip" data-r="ca" onclick="setFilter(this,'region',event)">🇨🇦 Kanada</div>
       </div>
       <div class="filter-row" id="sector-filters">
-        <div class="filter-chip on" data-s="alla" onclick="setFilter(this,'sector',event)">Alla sektorer</div>
-        <div class="filter-chip" data-s="Teknik" onclick="setFilter(this,'sector',event)">Teknik</div>
-        <div class="filter-chip" data-s="Halvledare" onclick="setFilter(this,'sector',event)">Halvledare</div>
-        <div class="filter-chip" data-s="Hälsovård" onclick="setFilter(this,'sector',event)">Hälsovård</div>
-        <div class="filter-chip" data-s="Finans" onclick="setFilter(this,'sector',event)">Finans</div>
-        <div class="filter-chip" data-s="Industri" onclick="setFilter(this,'sector',event)">Industri</div>
-        <div class="filter-chip" data-s="Energi" onclick="setFilter(this,'sector',event)">Energi</div>
-        <div class="filter-chip" data-s="Konsument" onclick="setFilter(this,'sector',event)">Konsument</div>
-        <div class="filter-chip" data-s="Försvar" onclick="setFilter(this,'sector',event)">Försvar</div>
+        <!-- Knapparna ritas ur SECTOR_MAP (js/screener.js) -->
       </div>
       <div class="filter-row" id="num-filters" style="align-items:center;gap:10px;font-size:12px;color:var(--text2)">
         <span style="font-size:11px;color:var(--text3)">Nyckeltal:</span>
@@ -198,14 +190,15 @@
         <span style="font-size:11px;color:var(--text3)">Klicka på en rubrik för att sortera ▲▼ &nbsp;·&nbsp; <span class="sort-page">·</span> = endast sidan</span>
       </div>
       <div class="filter-row" id="triage-row" style="align-items:center;gap:8px;font-size:12px;color:var(--text2)">
-        <button class="action-btn" id="triage-btn" onclick="runTriage()" title="AI:n läser alla bolag som matchar filtren (max 150) och väljer de bästa givet senaste CIO-analysen">✦ Kör AI-triage</button>
-        <span>vaska fram</span>
+        <button class="action-btn" id="triage-btn" onclick="runTriage()" title="AI:n läser bolagen som matchar filtren (störst börsvärde först, max 150) och väljer de starkaste givet CIO-analysen">✦ Kör AI-triage</button>
+        <span>vaska fram högst</span>
         <select id="triage-count" style="background:var(--surface2);border:1px solid var(--border2);border-radius:6px;color:var(--text);padding:5px 8px">
           <option value="3">3</option><option value="5" selected>5</option><option value="10">10</option><option value="15">15</option>
         </select>
-        <span>bolag ur bruttolistan (alla som matchar filtren, max 150) mot senaste CIO-analysen</span>
+        <span>bolag ur bruttolistan (de största som matchar filtren, max 150) mot CIO-analysen</span>
         <button class="ghost-btn" id="triage-last-btn" onclick="showLastTriage()" title="Visar senast körda triagen ur Sparade analyser – med dagens kurser, utan att köra om AI:n" style="margin-left:auto">✦ Visa senaste triagen</button>
       </div>
+      <div class="cio-pick"></div>
       <div id="triage-out"></div>
       <div class="card" id="screener-table-card" style="padding:0">
         <div class="table-wrap">
@@ -622,6 +615,7 @@
 <script src="js/version.js"></script>
 <script src="js/core.js"></script>
 <script src="js/common.js"></script>
+<script src="js/user-settings.js"></script>
 <script src="js/dashboard.js"></script>
 <script src="js/screener.js"></script>
 <script src="js/stock.js"></script>

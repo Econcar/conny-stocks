@@ -80,6 +80,11 @@ listeners.push(m => {
     const d = m.params.exceptionDetails;
     pageErrors.push(((d.exception && d.exception.description) || d.text || '').split('\n')[0]);
   }
+  // En dialogruta som inget test väntar sig låser annars sidan för alltid.
+  if (m.method === 'Page.javascriptDialogOpening') {
+    pageErrors.push('oväntad dialogruta: ' + m.params.message.split('\n')[0]);
+    send('Page.handleJavaScriptDialog', { accept: false }).catch(() => {});
+  }
 });
 await send('Runtime.enable');
 await send('Page.enable');
@@ -178,11 +183,16 @@ try {
         const card = document.getElementById('d-fundamentals').textContent;
         renderFundamentals(funds['TSCO.L'], 'GBp');
         const london = document.getElementById('d-fundamentals').textContent;
+        const nordea = triageData({ symbol: 'NDA-SE.ST', currency: 'SEK', trailingPE: 12.1, forwardPE: 132.1 }, { sector: 'Financial Services', ...tradingMultiples(
+          { finCurrency: 'EUR', mcap: 1, pe: 12.1, forwardPe: 132.1, pb: 19.6, roe: 14.9 }, { ccy: 'SEK', div: 1 }, { SEK: 10.341, EUR: 0.9197 }) });
+        const yields = [{ dividendYield: 7.89, trailingAnnualDividendYield: 0.0072, financialCurrency: 'EUR' }, { dividendYield: 0, trailingAnnualDividendYield: 0.0024, financialCurrency: 'EUR' },
+          { trailingAnnualDividendYield: 0.031, financialCurrency: 'SEK' }, {}].map(q => screenerRow({ symbol: 'X', currency: 'SEK', ...q }).div).join();
         fxDown = true; fundFxCache = null;
         const down = triageData({ symbol: 'AZN.ST', currency: 'SEK' }, await fetchFundamentals('AZN.ST'));
         const same = triageData({ symbol: 'ERIC-B.ST', currency: 'SEK' }, await fetchFundamentals('ERIC-B.ST'));
         return { triage, callsForAll, deep: { ev: deep.ev_ebitda, evMn: deep.enterprise_value_mn, ps: deep.ps_ttm, pb: deep.pb, fcf: deep.fcf_yield_pct, note: deep.currency_note },
-          aiText, card, london, down: { ev: down.ev_ebitda, note: down.currency_note }, same: same.ev_ebitda };
+          aiText, card, london, down: { ev: down.ev_ebitda, note: down.currency_note }, same: same.ev_ebitda,
+          nordea: [nordea.pe_forward, nordea.price_to_book, triageData({ symbol: 'X', forwardPE: 9 }, null).pe_forward].join(), yields };
       } finally { window.fetch = realFetch; currentStockMeta = realMeta; fundFxCache = null; renderFundamentals(realMeta.fund || null); }
     });
     const t = r.triage;
@@ -196,6 +206,7 @@ try {
     assert(/Börsvärde34\.5B GBP/.test(r.london) && /P\/B3\.0/.test(r.london), 'Londonaktie på aktiesidan: ' + r.london);
     assert(/skuld 34\.3B USD/.test(r.aiText) && /P\/S 4\.7/.test(r.aiText) && !/P\/B/.test(r.aiText), 'texten till AI-chatten: ' + r.aiText);
     assert(r.down.ev === null && /växelkursen till SEK gick inte att hämta/.test(r.down.note) && r.same === 9, 'utan växelkurs: ' + JSON.stringify(r.down));
+    assert(r.nordea === '11.7,1.74,9' && r.yields === '7.9,0,3.1,0', 'forward P/E, P/B eller direktavkastning: ' + r.nordea + ' / ' + r.yields);
   });
 
   await check('guiden "Så kör du AI-analyserna" finns vid varje steg', async () => {
@@ -363,6 +374,196 @@ try {
     assert(r.pe === '22' && r.ev === '12' && r.roe === '15' && r.fcf, 'nyckeltalsfälten fylldes inte i');
     assert(/maxPe=22/.test(r.params) && /posFcf=1/.test(r.params), 'filtren följer inte med i frågan');
     await evaluate(`localStorage.removeItem('ai_analyses')`);
+  });
+
+  await check('alla sektorer har knapp, förklaring, färg och rätt namn hos Yahoo', async () => {
+    const r = await inPage(async () => {
+      const names = Object.keys(SECTOR_MAP), chips = [...document.querySelectorAll('#sector-filters [data-s]')];
+      // Ett fel på vägen säger inget om namnet, men noll träffar i Norden gör det.
+      const hits = await Promise.all(names.map(s => fetchScreener(screenerQuery({ regions: ['norden'], sectors: [s], num: {} }, { size: 1 })).then(x => x.total, () => 'fel')));
+      return { names, chips: chips.map(c => c.dataset.s), noTip: chips.slice(1).filter(c => !c.title).length, noColor: names.filter(s => !sectorColors[s]), hits };
+    });
+    assert(r.names.length === 13 && r.chips.join() === ['alla', ...r.names].join() && !r.noTip && !r.noColor.length, 'sektorerna är inte i synk: ' + JSON.stringify(r));
+    assert(!r.hits.includes(0) && r.hits.some(h => h > 0), 'träffar per sektor: ' + r.names.map((s, i) => `${s} ${r.hits[i]}`).join(', '));
+  });
+
+  await check('genomlysningens filter: en knapp per uppsättning, med träffantal och ursprung', async () => {
+    const r = await inPage(async () => {
+      const realFetch = window.fetch, box = document.createElement('div'), asked = [];
+      const sets = [
+        { name: 'Defensiv <kvalitet>', sectors: ['Consumer staples', 'Utilities', 'Rymdturism'], regions: ['USA', 'Norden'], max_pe: 20, max_ev_ebitda: 12, min_roe: 15, require_positive_fcf: true },
+        { name: 'Kvalitetsbanker', sectors: ['Banker'], regions: ['Sverige'], max_pe: 14, max_ev_ebitda: null, min_roe: 12, require_positive_fcf: false },
+        { name: 'För hårt', sectors: ['Fastigheter'], regions: ['Schweiz'], max_pe: 1 }, { sectors: ['Månen'], regions: ['USA'] }, 'skräp'];
+      const cfg = j => 'x\n<screener_config>' + JSON.stringify(j) + '</screener_config>';
+      const text = sel => document.querySelector(sel).textContent.replace(/\s+/g, ' ').trim();
+      const idle = async () => { for(let i = 0; i < 100 && screenerLoading; i++) await new Promise(r => setTimeout(r, 50)); };
+      document.body.appendChild(box);
+      try {
+        await idle();
+        window.fetch = async (u, o) => {
+          if(!String(u).includes('/api/screener?')) return realFetch(u, o);
+          const q = new URLSearchParams(String(u).split('?')[1]); asked.push(q.get('size') + ':' + (q.get('sector') || '–'));
+          if(!q.get('sector')) return new Response('{"error":"Yahoo nere"}', { status: 503 });
+          const total = q.get('region') === 'ch' ? 0 : q.get('sector') === 'Financial Services' ? 64 : 1234;
+          return new Response(JSON.stringify({ finance: { result: [{ quotes: [], total, tradableFilter: { estimated: total > 250 } }] } }));
+        };
+        box.innerHTML = screenerPanelHtml(cfg({ sets }), 'e2e', { title: 'Portföljgenomlysning · Min portfölj', ts: new Date(2026, 11, 8, 10, 12).getTime() });
+        const early = asked.length;
+        await fillScreenerCounts(box);
+        await fillScreenerCounts(box); // en gång till, t.ex. när kortet fälls ihop och ut
+        const out = { early, asked: asked.splice(0), rows: [...box.querySelectorAll('.scr-set')].map(e => e.textContent.replace(/\s+/g, ' ').trim()) };
+        box.querySelectorAll('button')[1].click(); await idle();
+        out.applied = [currentSection, [...activeRegions].join(), [...activeSectors].join(), JSON.stringify(numFilters)].join(' ');
+        out.banner = text('#screener-origin'); out.bankHint = text('#filter-hint');
+        document.getElementById('nf-maxEvEbitda').value = '20'; setNumFilters(); await idle();
+        out.edited = text('#screener-origin'); out.noBanks = text('#filter-hint');
+        [...document.querySelectorAll('#screener-origin button')].find(b => b.textContent.includes('Defensiv')).click(); await idle();
+        out.switched = [...activeSectors].join() + ' ' + text('#screener-origin');
+        clearNumFilters(); await idle();
+        out.cleared = text('#screener-origin');
+        // Genomlysningar från före 2026-12-08 har en enda uppsättning utan namn.
+        out.old = parseScreenerConfig(cfg({ sectors: ['Försvar', 'Energi'], max_pe: 22 })).map(resolveScreenerConfig).map(s => s.name + ' ' + s.num.maxPe).join('|');
+        out.bad = [cfg({ sets: [] }), cfg(['x']), cfg(null), 'inget block'].map(t => screenerPanelHtml(t, 'bad')).join('');
+        return out;
+      } finally {
+        window.fetch = realFetch; box.remove(); screenerOrigin = null;
+        activeRegions = new Set(['se']); activeSectors = new Set(); numFilters = { maxPe: null, maxEvEbitda: null, minRoe: null, posFcf: false }; paintFilterChips(); paintNumFilters();
+      }
+    });
+    assert(r.early === 0 && r.asked.length === 4 && r.asked.every(a => a.startsWith('1:')), 'träffantalen ska hämtas en gång, när panelen visas: ' + JSON.stringify([r.early, r.asked]));
+    const [a, b, c, d] = r.rows;
+    assert(r.rows.length === 4 && /^Defensiv <kvalitet> · USA, Norden · Dagligvaror, Kraftförsörjning · P\/E ≤ 20 · EV\/EBITDA ≤ 12 · ROE ≥ 15 % · positivt fritt kassaflöde/.test(a) && /hoppas över: Rymdturism ⚡ Applicera i Screenern · ≈ 1 234 träffar$/.test(a), 'första uppsättningen: ' + a);
+    assert(/^Kvalitetsbanker · Sverige · Finans · P\/E ≤ 14 · ROE ≥ 12 % ⚡ Applicera i Screenern · 64 träffar$/.test(b), 'andra uppsättningen: ' + b);
+    assert(/Inget bolag klarar alla trösklar.* · 0 träffar$/.test(c), 'noll träffar förklaras inte: ' + c);
+    assert(/Månen\. Filtret gäller därför alla sektorer .* antal okänt$/.test(d), 'fel eller okänd sektor: ' + d);
+    assert(r.applied === 'screener se Finans {"maxPe":14,"maxEvEbitda":null,"minRoe":12,"posFcf":false}', 'fel filter: ' + r.applied);
+    assert(/Filtren kommer från Portföljgenomlysning · Min portfölj 8 dec\.? 10:12, uppsättningen Kvalitetsbanker\. .*Byt uppsättning: ⚡ Defensiv <kvalitet> ⚡ För hårt ⚡ Alla sektorer/.test(r.banner), 'bannern: ' + r.banner);
+    assert(/Kvalitetsbanker \(ändrad för hand\)/.test(r.edited) && /tar bort alla banker/.test(r.noBanks) && !/banker/.test(r.bankHint), 'ändrade filter: ' + r.edited + ' / ' + r.noBanks);
+    assert(/^Dagligvaror,Kraftförsörjning .*uppsättningen Defensiv <kvalitet>\./.test(r.switched) && r.cleared === '', 'byta uppsättning: ' + r.switched + ' / ' + r.cleared);
+    assert(r.old === 'Försvar, Energi 22' && r.bad === '', 'äldre format: ' + r.old + ' / ' + r.bad);
+  });
+
+  await check('CIO-direktivet: valbar källa, synlig ålder och fråga när det är för gammalt', async () => {
+    const r = await inPage(async () => {
+      const real = { from: sb.from, analyses: aiAnalyses, settings: userSettings, cache: cioCloudCache, user: currentUser, confirm: window.confirm, key: getApiKey,
+        claude: callClaudeStream, gross: triageGrossList, enriched: pfEnriched, period: maybeStartNewPeriod };
+      const ago = d => Date.now() - d * 86400000, out = {}, asked = [];
+      let engineDays = 1, aiCalls = 0;
+      document.body.insertAdjacentHTML('beforeend', '<div id="e2e-pf"><div class="cio-pick"></div><div id="pf-review-out"></div><button id="pf-review-btn"></button></div>');
+      const el = id => document.getElementById(id);
+      const row = () => { const p = document.querySelector('#e2e-pf .cio-pick'); return { age: (p.querySelector('.cio-age') || p).textContent, use: p.querySelector('select') && p.querySelector('select').value,
+        options: [...p.querySelectorAll('select:first-of-type option')].map(o => o.textContent + (o.disabled ? ' (av)' : '')).join('|') }; };
+      const directive = async () => { const c = await latestCioDirective(); return c ? `${c.source} ${c.age_days} ${c.conclusions}` : null; };
+      try {
+        sb.from = t => { const q = { select: () => q, like: () => q, order: () => q, limit: () => Promise.resolve({ error: null, data: t === 'cio_analysis' && engineDays != null ? [{ date: 'x', created_at: new Date(ago(engineDays)).toISOString(), analysis: '# 1. Motorns' }] : [] }) }; return q; };
+        currentUser = null; userSettings = {}; cioCloudCache = null;
+        aiAnalyses = [{ ts: ago(5), title: 'CIO-analys · egen', answer: '# 1. Egen' }];
+        await renderCioPicks(); out.newest = [await directive(), row()];
+        await setCioPref({ use: 'own' }); await new Promise(r => setTimeout(r, 50)); out.own = [await directive(), row()];
+        out.saved = JSON.parse(localStorage.getItem('user_settings')).cio_pref.value;
+
+        getApiKey = () => 'sk-test'; callClaudeStream = async () => { aiCalls++; return { error: { message: 'stopp' } }; };
+        triageGrossList = async () => { asked.push('bruttolista'); return { total: 1, quotes: [], list: [{ ticker: 'AAA', name: 'A' }] }; };
+        maybeStartNewPeriod = async () => { asked.push('period'); }; pfEnriched = [{ h: { ticker: 'AAA', name: 'A', qty: 1, gav: 1 }, valSek: 1, price: 1, rets: {} }];
+        window.confirm = m => { asked.push(m.split('\n')[0]); return false; };
+        await runTriage(); out.triageStop = [asked.splice(0).join(), el('triage-out').textContent, el('triage-btn').disabled];
+        await runPortfolioReview('portfolio'); out.pmStop = [asked.splice(0).join(), el('pf-review-out').textContent, el('pf-review-btn').disabled];
+        out.callsAfterStop = aiCalls;
+        setCioPref({ max_age_days: 5 }); await runTriage(); out.withinLimit = [asked.splice(0).join(), aiCalls];
+        setCioPref({ max_age_days: 1 }); window.confirm = m => { asked.push('fråga'); return true; };
+        await runPortfolioReview('portfolio'); out.anyway = [asked.splice(0).join(), aiCalls];
+
+        // Den valda källan finns inte längre → den nyaste gäller. Och ingen analys alls är inget fel.
+        aiAnalyses = []; await renderCioPicks(); out.fallback = [await directive(), row()];
+        engineDays = null; cioCloudCache = null; await renderCioPicks(); out.none = [await directive(), row().age];
+        // Kalenderdagar: en analys från 23:59 i går är från i går, även 00:01.
+        out.days = [daysAgo(new Date().setHours(0, 0, 0, 0) - 1), daysAgo(Date.now()), agoText(ago(1)), agoText(Date.now()), agoText(ago(9))].join();
+        return out;
+      } finally {
+        sb.from = real.from; aiAnalyses = real.analyses; userSettings = real.settings; cioCloudCache = null; currentUser = real.user; window.confirm = real.confirm; getApiKey = real.key;
+        callClaudeStream = real.claude; triageGrossList = real.gross; pfEnriched = real.enriched; maybeStartNewPeriod = real.period;
+        localStorage.removeItem('user_settings'); el('e2e-pf').remove(); el('triage-out').innerHTML = ''; renderCioPicks();
+      }
+    });
+    assert(r.newest[0] === 'motorns dagliga CIO-analys 1 # 1. Motorns' && r.newest[1].use === 'newest' && r.newest[1].age === 'i går', 'nyaste: ' + JSON.stringify(r.newest));
+    assert(/^Nyaste: motorns dagliga \d+ \S+ \d\d:\d\d\|Alltid motorns dagliga .*\|Alltid din körning /.test(r.newest[1].options), 'valen: ' + r.newest[1].options);
+    assert(r.own[0] === 'din senaste CIO-körning 5 # 1. Egen' && r.own[1].use === 'own' && r.own[1].age === '⚠ 5 dagar sedan' && r.saved.use === 'own', 'egen körning: ' + JSON.stringify([r.own, r.saved]));
+    for (const k of ['triageStop', 'pmStop']) assert(/^CIO-analysen som ska styra är 5 dagar gammal \(din senaste CIO-körning, \d{4}-\d\d-\d\d\)\. Din gräns är 3 dagar\.$/.test(r[k][0]) && /Avbrutet, inget AI-anrop gjordes/.test(r[k][1]) && r[k][2] === false, k + ': ' + JSON.stringify(r[k]));
+    assert(r.callsAfterStop === 0 && r.withinLimit.join() === 'bruttolista,1' && r.anyway[0] === 'fråga,period' && r.anyway[1] === 2, 'körningarna: ' + JSON.stringify([r.callsAfterStop, r.withinLimit, r.anyway]));
+    assert(/^motorns/.test(r.fallback[0]) && /Ingen hel egen körning \(av\)/.test(r.fallback[1].options) && r.none[0] === null && /ingen analys hittades/.test(r.none[1]), 'saknade analyser: ' + JSON.stringify([r.fallback, r.none]));
+    assert(r.days === '1,0,i går,i dag,9 dagar sedan', 'dagarna: ' + r.days);
+  });
+
+  await check('Min portfölj: importdatum, kassa och osäkra siffror följer med till genomlysningen', async () => {
+    // Kassan från tiden före user_settings ska finnas kvar, men utan datum.
+    await evaluate(`localStorage.removeItem('user_settings'); localStorage.setItem('portfolio_cash', '12345')`);
+    await open(APP);
+    const r = await inPage(async () => {
+      const real = { quotes: fetchQuotesChunked, info: fetchHoldingInfo, series: fetchSparkSeries, spark: fetchSparkData, chart: renderPortfolioChart, list: portfolio, from: sb.from, user: currentUser };
+      const out = { migrated: [portfolioCash, portfolioMeta().cash_at === undefined] };
+      let price = { 'AAA.ST': 100, 'BBB.ST': 100, 'DDD.ST': 100 };
+      const view = () => document.getElementById('pf-view').textContent.replace(/\s+/g, ' ');
+      const flagged = () => pfEnriched.filter(x => x.off).map(x => x.h.ticker).join();
+      const row = (namn, ticker, mv) => ({ namn, ticker, isin: '', qty: 10, gav: 90, mv, currency: 'SEK' });
+      const table = {}; // låtsad molntabell user_settings
+      const cloud = err => t => { const q = { select: () => q, order: () => q, eq: () => q, in: () => q, limit: () => q, like: () => q, delete: () => q,
+        upsert: v => { if(t === 'user_settings' && !err) table[v.key] = JSON.parse(JSON.stringify(v)); return Promise.resolve({ error: err }); },
+        then: (ok, no) => Promise.resolve(t === 'user_settings' ? { error: err, data: err ? null : Object.values(table) }
+          : t === 'portfolio' ? { error: null, data: ['AAA', 'BBB', 'CCC'].map(n => ({ ticker: n + '.ST', name: n, quantity: 10, gav: 90, currency: 'SEK' })) } : { error: null, data: [] }).then(ok, no) }; return q; };
+      try {
+        fetchQuotesChunked = async t => Object.fromEntries(t.filter(x => price[x]).map(x => [x, { price: price[x], currency: 'SEK', day: 0 }]));
+        fetchHoldingInfo = async () => ({}); fetchSparkSeries = async () => ({}); fetchSparkData = async () => ({}); renderPortfolioChart = async () => {};
+        showSection('portfolio');
+        pfParsed = [row('Rätt AB', 'AAA.ST', 1010), row('Fel börs', 'BBB.ST', 100), row('Utan kurs', 'CCC.ST', 500)];
+        renderPortfolioMap();
+        await savePortfolio();
+        const m = portfolioMeta();
+        out.imported = { today: daysAgo(m.imported_at), checks: JSON.stringify(m.checks), flagged: flagged(), view: view() };
+        out.pm = pmPortfolioStructure();
+        const msg = pmUserMessage({ portfolio: out.pm });
+        out.msg = [/imported_at = när innehaven/.test(msg), /missing_price: kursen saknas/.test(msg), /föreslå ingen affär i dem/.test(msg)];
+        out.clean = /data_quality/.test(pmUserMessage({ portfolio: pmStructure([{ ticker: 'A', name: 'A', value_sek: 1 }], 0) }));
+        out.fund = pmStructure([{ ticker: 'A', name: 'A', value_sek: null }], 0).data_quality.missing_price.join();
+
+        // Dagen efter har kurserna rört sig: det är ingen felaktig ticker, och det gamla fyndet ligger kvar.
+        setPortfolioMeta({ imported_at: new Date(Date.now() - 86400000).toISOString() });
+        price = { 'AAA.ST': 150, 'BBB.ST': 100, 'CCC.ST': 50 };
+        await renderPortfolio(); out.later = flagged();
+        setPortfolioMeta({ imported_at: new Date(Date.now() - 45 * 86400000).toISOString() });
+        setCash('20 000'); await new Promise(r => setTimeout(r, 300));
+        out.old = { dates: document.getElementById('pf-dates').innerHTML, cash: portfolioMeta().cash, at: daysAgo(portfolioMeta().cash_at) };
+
+        // Inloggad: det nyaste gäller åt båda håll, och Avanzas värden följer med trots att molnets innehav saknar dem.
+        currentUser = { id: 'test' }; sb.from = cloud(null);
+        table.cio_pref = { key: 'cio_pref', value: { use: 'engine' }, updated_at: new Date().toISOString() };
+        table.portfolio = { key: 'portfolio', value: { cash: 1 }, updated_at: '2026-01-01T00:00:00Z' };
+        await syncUserSettings();
+        out.synced = [userSettingsCloud, cioPref().use, table.portfolio.value.cash, portfolioMeta().cash, table.portfolio.user_id].join();
+        await renderPortfolio();
+        out.cloudMv = portfolio.map(h => h.mv).join(); out.note = document.getElementById('pf-dates').textContent;
+        table.portfolio = { key: 'portfolio', value: { cash: 777 }, updated_at: new Date(Date.now() + 1000).toISOString() };
+        await syncUserSettings(); out.newer = portfolioMeta().cash;
+        sb.from = cloud({ code: 'PGRST205', message: "Could not find the table 'public.user_settings' in the schema cache" });
+        await syncUserSettings(); out.missing = [userSettingsCloud, portfolioMeta().cash, settingsCloudNote('Kassan och datumen')];
+        return out;
+      } finally {
+        fetchQuotesChunked = real.quotes; fetchHoldingInfo = real.info; fetchSparkSeries = real.series; fetchSparkData = real.spark; renderPortfolioChart = real.chart;
+        portfolio = real.list; savePortfolioLocal(); pfEnriched = []; sb.from = real.from; currentUser = real.user; userSettings = {}; userSettingsCloud = null; portfolioCash = 0;
+        localStorage.removeItem('user_settings'); localStorage.removeItem('portfolio_cash');
+      }
+    });
+    assert(r.migrated.join() === '12345,true', 'kassan från tidigare version: ' + r.migrated);
+    const i = r.imported;
+    assert(i.today === 0 && i.checks === '{"AAA.ST":null,"BBB.ST":{"ours":1000,"avanza":100}}' && i.flagged === 'BBB.ST', 'importkontrollen: ' + JSON.stringify(i));
+    assert(/Innehaven importerades .*\(i dag\)/.test(i.view) && /avvek mer än 10 % från Avanzas värde vid importen.*Fel börs \(BBB\.ST\): vårt värde 1 000 kr mot Avanzas 100 kr/.test(i.view), 'portföljvyn: ' + i.view);
+    const q = r.pm.data_quality;
+    assert(/^\d{4}-\d\d-\d\d$/.test(r.pm.imported_at) && r.pm.cash_updated_at === null && q.missing_price.join() === 'Utan kurs (CCC.ST)' && q.value_deviated_at_import[0].holding === 'Fel börs (BBB.ST)', 'underlaget: ' + JSON.stringify(r.pm));
+    assert(r.msg.every(Boolean) && !r.clean && r.fund === 'A (A)', 'förklaringarna i prompten: ' + JSON.stringify([r.msg, r.clean, r.fund]));
+    assert(r.later === 'BBB.ST', 'vanliga kursrörelser flaggades, eller fyndet försvann: ' + r.later);
+    assert(/var\(--amber\).*45 dagar sedan.*kassan angavs .*var\(--text2\).*i dag/.test(r.old.dates) && r.old.cash === 20000 && r.old.at === 0, 'datumraden: ' + JSON.stringify(r.old));
+    assert(r.synced === 'ok,engine,20000,20000,test' && r.newer === 777, 'nyast gäller inte: ' + r.synced + ' / ' + r.newer);
+    assert(r.cloudMv === '1010,100,500' && !/Logga in|webbläsaren/.test(r.note), 'inloggad vy: ' + r.cloudMv + ' ' + r.note);
+    assert(r.missing[0] === 'missing' && r.missing[1] === 777 && /supabase-user-settings\.sql/.test(r.missing[2]), 'utan tabell: ' + JSON.stringify(r.missing));
   });
 
   await check('ett fel hos Yahoo ser inte ut som "inga bolag matchar"', async () => {
@@ -911,12 +1112,103 @@ try {
     assert(s.rating === '1.4 - Strong Buy' && s.dag === 1.2 && s.pe === 12 && s.ev === 7, 'dagens kurser/nyckeltal saknas: ' + JSON.stringify(s));
   });
 
-  await check('AI-triagens svarstolkning och prompt', async () => {
-    const r = await evaluate(`return { picks: parseTriageResult('<triage_result>{"top_picks":[{"ticker":"SAAB-B.ST","name":"Saab","sector":"Försvar","justification":"x"}]}</triage_result>'),
-      prompt: triageSystemPrompt(7), row: !!document.getElementById('triage-btn') }`);
-    assert(r.row, 'triageknappen saknas');
-    assert(r.picks && r.picks[0].ticker === 'SAAB-B.ST', 'svaret tolkades inte');
-    assert(r.prompt.includes('EXAKT 7 bolag') && !r.prompt.includes('${'), 'antalet sattes inte in i prompten');
+  await check('AI-triagens underlag, prompt, svarstolkning och sparade text', async () => {
+    // Låtsad screener, Yahoo, rapportkalender och modell – inget riktigt anrop görs.
+    const r = await inPage(async () => {
+      const real = { fetch: window.fetch, from: sb.from, claude: callClaudeStream, key: getApiKey, pick: aiPick, save: saveAnalysis, dec: recordDecisions, usage: recordAiUsage, cio: latestCioDirective,
+        local: aiDecisionsLocal, all: aiDecisionsAll, user: currentUser, analyses: aiAnalyses, confirm: window.confirm, sort: screenerSortField };
+      const out = {}, asked = [], saved = [], decided = [], quoteCalls = {};
+      let answer = '', sent = null, dead = new Set(['TOM.ST']);
+      const raw = v => ({ raw: v });
+      const company = (industry, sector) => ({ assetProfile: { industry, sector }, price: { currency: 'SEK', regularMarketPrice: raw(10), marketCap: raw(5e9) }, summaryDetail: { trailingPE: raw(11) },
+        defaultKeyStatistics: { priceToBook: raw(1.234), enterpriseToEbitda: raw(8), enterpriseValue: raw(6e9) },
+        financialData: { returnOnEquity: raw(0.14), freeCashflow: raw(4e8), totalDebt: raw(2e9), totalCash: raw(1e9), ebitda: raw(7.5e8), financialCurrency: 'SEK' } });
+      const yahoo = { 'BANK.ST': company('Banks - Regional', 'Financial Services'), 'FORS.ST': company('Insurance - Property & Casualty', 'Financial Services'),
+        'MAKL.ST': company('Insurance Brokers', 'Financial Services'), 'VERK.ST': company('Specialty Industrial Machinery', 'Industrials') };
+      const quotes = [...Object.keys(yahoo), 'TOM.ST'].map((symbol, i) => ({ symbol, longName: 'Bolag ' + symbol, currency: 'SEK', market: 'se_market', marketCap: (9 - i) * 1e9, trailingPE: 11, regularMarketPrice: 10 }));
+      const el = id => document.getElementById(id), cards = () => el('triage-out').textContent.replace(/\s+/g, ' ');
+      try {
+        showSection('screener');
+        await new Promise(r => setTimeout(r, 300));
+        for(let i = 0; i < 150 && screenerLoading; i++) await new Promise(r => setTimeout(r, 200));
+        window.fetch = async (u, o) => {
+          u = String(u);
+          if(u.includes('/api/screener?')) { asked.push(new URLSearchParams(u.split('?')[1])); return new Response(JSON.stringify({ finance: { result: [{ quotes, total: 400 }] } })); }
+          if(!u.includes('/api/quote?symbol=')) return real.fetch(u, o);
+          const t = decodeURIComponent(u.split('symbol=')[1]); quoteCalls[t] = (quoteCalls[t] || 0) + 1;
+          if(dead.has(t) || (t === 'VERK.ST' && quoteCalls[t] === 1)) return new Response('{"error":"Yahoo gav ingen crumb"}', { status: 503 });
+          return new Response(JSON.stringify({ quoteSummary: { result: [yahoo[t]] } }));
+        };
+        sb.from = t => { const q = { select: () => q, in: (_, v) => { out.reportTickers = v.length; return q; }, gte: () => q, order: () => Promise.resolve({ error: null, data: t !== 'earnings_calendar' ? []
+          : [{ ticker: 'BANK.ST', report_date: '2027-01-28', estimate: true }, { ticker: 'VERK.ST', report_date: '2026-12-17' }, { ticker: 'VERK.ST', report_date: '2027-03-01' }] }) }; return q; };
+        currentUser = null; aiDecisionsAll = null;
+        aiDecisionsLocal = [{ id: 'x', source: 'deep_analysis', ticker: 'VERK.ST', action: 'AVVAKTA', direction: 0, created_at: '2026-11-20T10:00:00Z', title: 't' }];
+        latestCioDirective = async () => ({ source: 'motorns dagliga CIO-analys', date: '2026-12-08', age_days: 0, conclusions: '# 1. Regim' });
+        getApiKey = () => 'sk-test'; recordAiUsage = () => {};
+        aiPick = async () => ({ model: 'claude-sonnet-5', effort: 'high', request: n => ({ model: 'claude-sonnet-5', max_tokens: n }) });
+        saveAnalysis = a => { saved.push(a); }; recordDecisions = (s, t, list) => { decided.push(list.length); };
+        callClaudeStream = async b => { sent = { system: b.system, user: b.messages[0].content, status: cards() }; return { text: answer, usage: { input_tokens: 1000, output_tokens: 10 } }; };
+        window.confirm = m => { out.confirm = m; return false; };
+
+        // Filtren från en genomlysning, tabellen sorterad på något annat än börsvärde.
+        screenerPanelHtml('<screener_config>{"sets":[{"name":"Svensk finans","sectors":[],"regions":["Sverige"]}]}</screener_config>', 'e2e', { title: 'Portföljgenomlysning · X', ts: new Date(2026, 11, 8, 10, 12).getTime() });
+        screenerOrigin = { key: 'e2e', i: 0, filters: screenerFilterKey() };
+        screenerSortField = 'dayvolume';
+        el('triage-count').value = '3';
+        answer = '<triage_result>{"top_picks":[{"ticker":"bank.st","name":"Banken (A) AB","sector":"Finans","justification":"Billig\\nmot ROE."},{"ticker":"HITTEPA"}],"note":"Bara en\\nhöll."}</triage_result>';
+        await runTriage();
+        out.sort = asked.map(q => q.get('sortField') + ' ' + q.get('sortType')).join(); out.retries = JSON.stringify(quoteCalls);
+        out.system = sent.system; out.status = sent.status;
+        out.user = sent.user.split('<underlag>')[0];
+        const data = JSON.parse(sent.user.split('<underlag>')[1].split('</underlag>')[0]);
+        out.gross = Object.fromEntries(data.gross_list.map(g => [g.ticker, g])); out.cio = data.cio_directive.date;
+        out.cards = cards(); out.saved = saved[0]; out.memo = formatMemo(saved[0].answer); out.decided = decided.splice(0).join(); out.btn = el('triage-btn').textContent;
+
+        // Inget bolag håller måttet: ett giltigt svar som visas, sparas och går att ta fram igen.
+        answer = '<triage_result>{"top_picks":[],"note":"Allt är för dyrt."}</triage_result>';
+        await runTriage();
+        out.none = { cards: cards(), title: saved[1].title, decided: decided.splice(0).join(), only: !!el('triage-only-btn'), btn: el('triage-btn').disabled };
+        aiAnalyses = [saved[1]]; closeTriage(); await showLastTriage();
+        out.noneRestored = { cards: cards(), only: triageOnly };
+        aiAnalyses = [saved[0]]; await showLastTriage(); out.restored = cards();
+        closeTriage();
+
+        // Fler än en tredjedel utan nyckeltal: frågan ställs, och Avbryt gör inget AI-anrop.
+        dead = new Set(['TOM.ST', 'BANK.ST']); sent = null; out.confirm = '';
+        await runTriage(); out.poor = { confirm: out.confirm, cards: cards(), sent: !!sent, btn: el('triage-btn').disabled };
+
+        // "Visa senaste triagen" mitt i en körning tar över rutan, men knappen får inte låsa sig.
+        dead = new Set(); answer = '<triage_result>{"top_picks":[{"ticker":"VERK.ST","justification":"x"}]}</triage_result>';
+        const run = runTriage(); triageRunId++; await run;
+        out.takenOver = [el('triage-btn').disabled, saved.length].join();
+        out.parsed = ['<triage_result>{"top_picks":[{"ticker":"A"}]}</triage_result>', '<triage_result>{"top_picks":"A"}</triage_result>', '<triage_result>{', ''].map(t => JSON.stringify(parseTriageResult(t))).join(' ');
+        return out;
+      } finally {
+        window.fetch = real.fetch; sb.from = real.from; callClaudeStream = real.claude; getApiKey = real.key; aiPick = real.pick; saveAnalysis = real.save; recordDecisions = real.dec; recordAiUsage = real.usage;
+        latestCioDirective = real.cio; aiDecisionsLocal = real.local; aiDecisionsAll = real.all; currentUser = real.user; aiAnalyses = real.analyses; window.confirm = real.confirm;
+        screenerSortField = real.sort; screenerOrigin = null; closeTriage();
+      }
+    });
+    assert(/HÖGST 3 bolag/.test(r.system) && /Rangordna dem/.test(r.system) && !/EXAKT|grundkrav|\$\{/.test(r.system), 'systemprompten: ' + r.system);
+    assert(r.sort === 'intradaymarketcap DESC' && r.retries === '{"BANK.ST":1,"FORS.ST":1,"MAKL.ST":1,"VERK.ST":2,"TOM.ST":2}' && r.reportTickers === 5, 'hämtningen: ' + [r.sort, r.retries, r.reportTickers].join(' / '));
+    assert(/Filter i aktiescreenern: Sverige · alla sektorer\. Inga nyckeltalsfilter är satta/.test(r.user) && /Filtren kommer från Portföljgenomlysning · X 8 dec\.? 10:12, uppsättningen Svensk finans\./.test(r.user)
+      && /Ungefär 400 bolag matchar\. Listan är de 5 med störst börsvärde\. Ordningen/.test(r.user) && /Nyckeltalen saknas för 1 av bolagen/.test(r.user), 'så togs listan fram: ' + r.user);
+    const g = r.gross, money = t => [g[t].ev_ebitda, g[t].fcf_mn, g[t].fcf_yield_pct, g[t].net_debt_to_ebitda, g[t].price_to_book].join('|');
+    assert(money('BANK.ST') === '||||1.23' && money('FORS.ST') === '||||1.23' && money('MAKL.ST') === '8|400|8|1.33|1.23' && money('VERK.ST') === '8|400|8|1.33|', 'bank och försäkring: ' + ['BANK.ST', 'FORS.ST', 'MAKL.ST', 'VERK.ST'].map(money).join('  '));
+    assert(g['BANK.ST'].next_report === '2027-01-28 (preliminärt)' && g['VERK.ST'].next_report === '2026-12-17' && g['FORS.ST'].next_report === null, 'rapportdatum: ' + JSON.stringify(g));
+    assert(JSON.stringify(g['VERK.ST'].previous_deep_analysis) === '{"date":"2026-11-20","action":"AVVAKTA"}' && !g['BANK.ST'].previous_deep_analysis, 'tidigare djupanalys: ' + JSON.stringify(g['VERK.ST']));
+    assert(g['TOM.ST'].fundamentals_missing === true && !g['BANK.ST'].fundamentals_missing && r.cio === '2026-12-08', 'luckor: ' + JSON.stringify(g['TOM.ST']));
+    assert(/högst 3 av 5 bolag \(de största av ≈400 som matchar\) mot CIO-direktivet.*Nyckeltalen saknas för 1 av 5 bolag/.test(r.status), 'statusraden: ' + r.status);
+    assert(/1 av 5 bolag/.test(r.cards) && /AI:ns kommentar: Bara en höll\. 1 av AI:ns val fanns inte i bruttolistan/.test(r.cards) && /P\/B 1,2/.test(r.cards) && /Rapport 28 jan\.? \(prel\.\)/.test(r.cards) && !/EV\/EBITDA/.test(r.cards), 'korten: ' + r.cards);
+    assert(r.decided === '1' && r.btn === '↻ Kör ny AI-triage' && /\n\n<gross_list>\["BANK\.ST","FORS\.ST","MAKL\.ST","VERK\.ST","TOM\.ST"\]<\/gross_list>$/.test(r.saved.answer), 'sparad text: ' + r.saved.answer);
+    assert(!/gross_list|TOM\.ST/.test(r.memo) && /Filtren kom från Portföljgenomlysning · X/.test(r.memo), 'bruttolistan syns i texten: ' + r.memo);
+    const n = r.none;
+    assert(/Inget bolag i bruttolistan höll måttet enligt AI:n\. AI:ns kommentar: Allt är för dyrt\./.test(n.cards) && n.title.startsWith('AI-triage: 0 av 5 bolag') && n.decided === '0' && !n.only && !n.btn, 'inget val: ' + JSON.stringify(n));
+    assert(/0 av 5 bolag · körd.*CIO-direktiv: motorns dagliga CIO-analys \(2026-12-08\).*Allt är för dyrt/.test(r.noneRestored.cards) && !r.noneRestored.only, 'inget val, hämtat igen: ' + JSON.stringify(r.noneRestored));
+    assert(/1 av 5 bolag · körd.*Bara en höll\..*Filtren kom från.*1\. Banken \(A\) AB.*Rapport 28 jan.*Billig mot ROE\./.test(r.restored), 'hämtad igen: ' + r.restored);
+    assert(/^Nyckeltalen saknas för 2 av 5 bolag/.test(r.poor.confirm) && /Avbrutet, inget AI-anrop gjordes/.test(r.poor.cards) && !r.poor.sent && !r.poor.btn, 'många luckor: ' + JSON.stringify(r.poor));
+    assert(r.takenOver === 'false,3', 'knappen låste sig när rutan togs över: ' + r.takenOver);
+    assert(r.parsed === '{"picks":[{"ticker":"A"}],"note":""} null null null', 'svarstolkningen: ' + r.parsed);
   });
 } finally {
   try { ws.close(); } catch (e) {}

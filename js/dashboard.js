@@ -63,9 +63,9 @@ function aiGuideHtml(here) {
       ${step('cio', 1, '✦ Kör CIO-analys', link('dashboard', 'Översikt'),
         'Makrobilden: vilken regim vi är i, hur aktier, räntor, guld och kassa ska viktas, och vilka sektorer som ska över- respektive underviktas. Körs automatiskt varje morgon utom söndag (05:17 UTC) – finns en färsk redan kan du hoppa över knappen.')}
       ${step('pm', 2, '✦ Kör Portföljgenomlysning', `${link('portfolio', 'Min portfölj')} eller inne i en ${link('aifund', 'AI-fond')}`,
-        'Ställer innehaven mot senaste CIO-analysen och riskbarometern: vad som ska säljas, minskas, köpas och behållas, målnivå för kassan och vilka bolag portföljen behöver.')}
-      ${step('screener', 3, '⚡ Applicera AI:ns filter i Screenern', 'knappen under genomlysningen',
-        `Öppnar ${link('screener', 'Aktiescreenern')} med sektorer, marknader och nyckeltalsfilter (P/E, EV/EBITDA, ROE, fritt kassaflöde) ifyllda. Tryck sedan <b>✦ Kör AI-triage</b> och välj hur många (3–15) bolag AI:n ska vaska fram ur listan mot CIO-analysen.`)}
+        'Ställer innehaven mot CIO-analysen och riskbarometern: vad som ska säljas, minskas, köpas och behållas, målnivå för kassan och vilka bolag portföljen behöver. Raden <b>CIO-direktiv</b> visar vilken CIO-analys som styr och hur gammal den är. Importera innehaven på nytt om du har handlat sedan sist.')}
+      ${step('screener', 3, '⚡ Applicera AI:ns filter i Screenern', 'knapparna under genomlysningen',
+        `Öppnar ${link('screener', 'Aktiescreenern')} med sektorer, marknader och nyckeltalsfilter (P/E, EV/EBITDA, ROE, fritt kassaflöde) ifyllda. Det finns en knapp per filteruppsättning, med antalet bolag som matchar. Tryck sedan <b>✦ Kör AI-triage</b> och välj hur många bolag (3–15) AI:n högst ska vaska fram ur listan mot CIO-analysen. Håller färre måttet får du färre.`)}
       ${step('deep', 4, '✦ Kör Institutionell Djupanalys', 'knappen på ett triage-kort (eller klicka på ett bolag i listan)',
         `Granskar kandidaten på djupet innan du agerar: vallgrav, kassaflöden, värdering mot 4–5 års historik och djävulens advokat. Utlåtandet (Köp/Avvakta/Sälj) syns sedan på kortet och i listan. Vill du testa idén: <b>+ Modellportfölj</b> lägger aktien i en fiktiv ${link('model', 'modellportfölj')} som följs mot index.`)}
       <div style="margin-top:10px;padding-top:8px;border-top:1px solid var(--border)">
@@ -209,6 +209,7 @@ async function runCioNow() {
   const ts = Date.now();
   saveAnalysis({ ts, title: `CIO-analys · taktisk allokering (${ctx.as_of})`, model: pick.model, answer: text, cost: costMeta });
   cioMine = { ts, answer: text };
+  renderCioPicks();
   if(live()) {
     out.innerHTML = cioHtml(text) +
       (result.cut ? memoCutHtml('app-cio', body, 'Den kapade analysen sparas, men används inte som direktiv i genomlysningen och triagen.') : '') +

@@ -13,6 +13,7 @@ export const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 
 
 const SHARED_KEY = 'https://yahoo-auth.internal/cookie-crumb'; // bara en cachenyckel, ingen riktig adress
 const SHARED_MAX_AGE = 6 * 3600; // sekunder – går paret ut tidigare märks det på 401 och ett nytt hämtas
+const SHARED_WAIT_MS = 600;
 
 let own = null; // paret som senast fungerade i den här isolaten: { cookie, crumb }
 
@@ -70,7 +71,15 @@ export async function yahooFetch(url, init = {}) {
   if (res) return { res, via: 'own' };
   res = await attempt(await readShared());
   if (res) return { res, via: 'shared' };
-  const pair = await fetchPair();
+  let pair;
+  try { pair = await fetchPair(); }
+  catch (err) {
+    // Strypt, och inget att låna ännu. En annan maskin kan hinna dela sitt par under tiden.
+    await new Promise(r => setTimeout(r, SHARED_WAIT_MS));
+    res = await attempt(await readShared());
+    if (res) return { res, via: 'shared' };
+    throw err;
+  }
   res = await attempt(pair);
   if (!res) throw new Error('Yahoo nekade anropet trots ny crumb');
   await writeShared(pair);

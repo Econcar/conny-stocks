@@ -92,6 +92,11 @@ const sectorColors = {
   'Konsument': ['rgba(245,158,11,0.2)','#f59e0b'],
   'Energi': ['rgba(251,146,60,0.2)','#fb923c'],
   'Försvar': ['rgba(52,211,153,0.2)','#34d399'],
+  'Kraftförsörjning': ['rgba(250,204,21,0.2)','#facc15'],
+  'Dagligvaror': ['rgba(163,230,53,0.2)','#a3e635'],
+  'Råvaror': ['rgba(214,167,122,0.2)','#d6a77a'],
+  'Fastigheter': ['rgba(45,212,191,0.2)','#2dd4bf'],
+  'Kommunikation': ['rgba(56,189,248,0.2)','#38bdf8'],
 };
 
 // ══════════ LIVE-PRISER I LISTOR ══════════

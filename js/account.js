@@ -103,6 +103,15 @@ function initAuth() {
     renderAccountBar();
     renderAiCreditBanner(); // kreditvarningen läser kostnadsloggen – kräver inloggning
     renderCioCard(true);    // din senaste CIO-körning kan ligga i molnet
-    if(currentUser) { syncWatchlistFromCloud(); loadDecisions(); /* laddar upp lokala AI-beslut */ if(currentSection === 'portfolio') renderPortfolio(); if(currentSection === 'analyses') renderAnalyses(); if(currentSection === 'aifund') renderAIFund(); }
+    if(currentUser) {
+      syncUserSettings().then(() => { // kassa, importdatum och CIO-val kan vara ändrade på en annan enhet
+        portfolioCash = portfolioMeta().cash || 0;
+        if(currentSection === 'portfolio') renderPortfolio(); else renderCioPicks();
+      });
+      syncWatchlistFromCloud();
+      loadDecisions(); // laddar upp lokala AI-beslut
+      if(currentSection === 'analyses') renderAnalyses();
+      if(currentSection === 'aifund') renderAIFund();
+    }
   });
 }

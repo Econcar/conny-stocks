@@ -6,6 +6,13 @@
 
 function escQuote(s) { return String(s).replace(/'/g, "\\'"); }
 
+// Hela kalenderdagar sedan en tidpunkt, och samma sak i ord.
+function daysAgo(ts) {
+  const day = x => { const d = new Date(x); return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()); };
+  return Math.max(0, Math.round((day(Date.now()) - day(ts)) / 86400000));
+}
+function agoText(ts) { const n = daysAgo(ts); return n === 0 ? 'i dag' : n === 1 ? 'i går' : n + ' dagar sedan'; }
+
 function escHtml(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
 
 // Kostnad i USD för ett svar – priserna och uträkningen i shared/ai-models.js (samma som motorn).

@@ -17,11 +17,22 @@ let pfParsed = [];
 function loadPortfolioLocal(){ try{ const s=localStorage.getItem('portfolio'); if(s) return JSON.parse(s); }catch(e){} return []; }
 function savePortfolioLocal(){ try{ localStorage.setItem('portfolio', JSON.stringify(portfolio)); }catch(e){} }
 
-// Likvida medel (kontanter) – sparas lokalt, läggs till i totalvärdet.
-let portfolioCash = (function(){ const v = parseFloat(localStorage.getItem('portfolio_cash')||''); return isFinite(v) ? v : 0; })();
+// Kassa och importuppgifter – sparas lokalt och i molnet (user-settings.js, nyckeln 'portfolio'):
+//   cash, cash_at   likvida medel och när de angavs
+//   imported_at     när innehaven senast importerades från Avanza
+//   mv              { ticker: kr } Avanzas marknadsvärden vid importen (molntabellen portfolio saknar dem)
+//   checks          { ticker: { ours, avanza } } när vårt värde avvek mer än 10 % från Avanzas vid importen,
+//                   troligen för att tickern fått fel börs eller valuta. null = kontrollerat och rimligt
+if(!userSettings.portfolio) { // kassan låg tidigare ensam i 'portfolio_cash'
+  const v = parseFloat(localStorage.getItem('portfolio_cash') || '');
+  if(isFinite(v)) userSettings.portfolio = { value: { cash: v }, at: null };
+}
+const portfolioMeta = () => getSetting('portfolio', {});
+const setPortfolioMeta = patch => setSetting('portfolio', { ...portfolioMeta(), ...patch });
+let portfolioCash = portfolioMeta().cash || 0; // läggs till i totalvärdet
 function setCash(v){
   const n = pfNum(v); portfolioCash = n != null ? n : 0;
-  try { localStorage.setItem('portfolio_cash', String(portfolioCash)); } catch(e){}
+  setPortfolioMeta({ cash: portfolioCash, cash_at: new Date().toISOString() });
   renderPortfolio();
 }
 
@@ -310,6 +321,8 @@ async function savePortfolio(){
   const list = [...byT.values()];
   portfolio = list;
   savePortfolioLocal();
+  setPortfolioMeta({ imported_at: new Date().toISOString(), checks: {}, // renderPortfolio kontrollerar värdena
+    mv: Object.fromEntries(list.filter(h => h.mv != null).map(h => [h.ticker, h.mv])) });
   const res = await pushPortfolioCloud(list);
   document.getElementById('pf-paste').value = '';
   document.getElementById('pf-map').innerHTML = '';
@@ -469,7 +482,14 @@ function togglePfCol(k){
 async function renderPortfolio(){
   const view = document.getElementById('pf-view');
   if(!view) return;
-  if(sb && currentUser){ const cloud = await pullPortfolioCloud(); if(cloud && cloud.length){ portfolio = cloud; savePortfolioLocal(); } }
+  if(sb && currentUser){
+    const cloud = await pullPortfolioCloud();
+    if(cloud && cloud.length){
+      const mv = portfolioMeta().mv || {};
+      portfolio = cloud.map(h => ({ ...h, mv: mv[h.ticker] }));
+      savePortfolioLocal();
+    }
+  }
   if(!portfolio.length){ view.innerHTML = '<div class="info-msg">Ingen portfölj sparad än. Klistra in dina innehav från Avanza ovan och tryck Tolka → Spara.</div>'; return; }
   view.innerHTML = '<div class="info-msg">Hämtar kurser…</div>';
   const tickers = [...new Set(portfolio.map(h => h.ticker))];
@@ -492,7 +512,6 @@ async function renderPortfolio(){
 
   const hasMv = portfolio.some(h => h.mv != null);
   let totalSek = 0, totalCostSek = 0, totalMv = 0, partial = false;
-  const outliers = [];
   pfEnriched = portfolio.map(h => {
     const q = quotes[h.ticker], day = q ? q.day : null;
     // Normalisera kursen till huvudvaluta (pence→pund) och räkna om med Yahoos valuta.
@@ -507,11 +526,6 @@ async function renderPortfolio(){
     if(costSek != null) totalCostSek += costSek;
     if(h.mv != null) totalMv += h.mv;
     const gain = (price != null && h.gav) ? ((price - h.gav)/h.gav)*100 : null;
-    // Jämför vårt live-värde med Avanzas importerade marknadsvärde – stor avvikelse
-    // = troligen fel börs/valuta på tickern.
-    const diff = (valSek != null && h.mv) ? ((valSek - h.mv)/h.mv)*100 : null;
-    const off = diff != null && Math.abs(diff) > 10;
-    if(off) outliers.push(`${h.name||h.ticker} (${h.ticker}): vårt ${fmtSekNum(valSek,0)} kr vs Avanza ${fmtSekNum(h.mv,0)} kr`);
     const inf = info[h.ticker] || {};
     const rec = inf.rec || null;
     const plSek = (valSek != null && costSek != null) ? valSek - costSek : null;
@@ -519,11 +533,21 @@ async function renderPortfolio(){
     const s = hist[h.ticker];
     const rets = { '1d': day, '1w': pfReturn(s,'1w'), '1mo': pfReturn(s,'1mo'), 'ytd': pfReturn(s,'ytd'),
                    '1y': pfReturn(s,'1y'), '2y': pfReturn(s,'2y'), '5y': pfReturn(s,'5y') };
-    return { h, price, valSek, gain, off, rec, recBuy: rec ? rec.buy : null, plSek, priceCcy,
+    return { h, price, valSek, gain, off: false, rec, recBuy: rec ? rec.buy : null, plSek, priceCcy,
       pe: inf.pe != null ? inf.pe : null, divy: inf.divy != null ? inf.divy : null,
       mcap: inf.mcap != null ? inf.mcap : null, sektor: inf.sektor || null,
       rets, name: (h.name||h.ticker).toLowerCase() };
   });
+  // Värdena jämförs med Avanzas en gång per innehav, och bara importdagen. Senare skiljer de sig
+  // ändå, eftersom kurserna har rört sig.
+  const meta = portfolioMeta(), checks = { ...meta.checks };
+  if(meta.imported_at && daysAgo(meta.imported_at) === 0) {
+    const todo = pfEnriched.filter(r => r.valSek != null && r.h.mv && !(r.h.ticker in checks));
+    for(const r of todo) checks[r.h.ticker] = Math.abs(r.valSek / r.h.mv - 1) > 0.1 ? { ours: Math.round(r.valSek), avanza: Math.round(r.h.mv) } : null;
+    if(todo.length) setPortfolioMeta({ checks });
+  }
+  for(const r of pfEnriched) r.off = !!checks[r.h.ticker];
+  const outliers = pfEnriched.filter(r => r.off).map(r => `${r.h.name||r.h.ticker} (${r.h.ticker}): vårt värde ${fmtSekNum(checks[r.h.ticker].ours,0)} kr mot Avanzas ${fmtSekNum(checks[r.h.ticker].avanza,0)} kr`);
   const totalGain = totalCostSek > 0 ? ((totalSek - totalCostSek)/totalCostSek)*100 : null;
   view.innerHTML = `
     <div style="display:flex;gap:14px;flex-wrap:wrap;margin-bottom:14px">
@@ -533,9 +557,11 @@ async function renderPortfolio(){
       ${totalGain != null ? `<div class="kpi-card"><div class="kpi-label">Utveckling vs GAV</div><div class="kpi-value" style="color:${totalGain>=0?'var(--green)':'var(--red)'}">${fmtSekPct(totalGain)}</div></div>` : ''}
       <div class="kpi-card"><div class="kpi-label">Antal innehav</div><div class="kpi-value">${portfolio.length}</div></div>
     </div>
+    <div id="pf-dates" style="font-size:12px;color:var(--text3);margin:-4px 0 14px">${pfDatesHtml()}</div>
     <div style="margin-bottom:12px;display:flex;gap:8px;flex-wrap:wrap">
-      <button class="action-btn" id="pf-review-btn" onclick="runPortfolioReview('portfolio')" title="Portfolio Manager: stresstestar innehaven mot senaste CIO-analysen och riskbarometern">✦ Kör Portföljgenomlysning</button>
+      <button class="action-btn" id="pf-review-btn" onclick="runPortfolioReview('portfolio')" title="Portfolio Manager: stresstestar innehaven mot CIO-analysen och riskbarometern">✦ Kör Portföljgenomlysning</button>
     </div>
+    <div class="cio-pick"></div>
     <div style="margin:-6px 0 12px">${aiGuideHtml('pm')}</div>
     <div id="pf-review-out" class="memo-box"></div>
     <div class="card" style="margin-bottom:14px">
@@ -561,12 +587,24 @@ async function renderPortfolio(){
     </div>
     <div id="pf-table-wrap"></div>
     <div id="pf-analyses"></div>
-    ${outliers.length ? `<div class="info-msg" style="margin-top:8px;background:rgba(239,68,68,0.08);border-color:rgba(239,68,68,0.25);color:var(--red)">⚠ Dessa innehav avviker mycket mot Avanzas värde (trolig fel börs/valuta – kolla tickern):<br>${outliers.map(escHtml).join('<br>')}</div>` : ''}
+    ${outliers.length ? `<div class="info-msg" style="margin-top:8px;background:rgba(239,68,68,0.08);border-color:rgba(239,68,68,0.25);color:var(--red)">⚠ De här innehaven avvek mer än 10 % från Avanzas värde vid importen. Kontrollera tickern, troligen är det fel börs eller valuta:<br>${outliers.map(escHtml).join('<br>')}</div>` : ''}
     ${partial ? '<div class="info-msg" style="margin-top:8px">Vissa värden saknas (okänd kurs eller valutakurs) och räknas inte in i totalen.</div>' : ''}`;
   renderPortfolioTable();
   renderPortfolioAnalyses();
   renderPortfolioChart();
+  renderCioPicks();
   setUpdatedStamp('stamp-portfolio');
+}
+
+// Hur färska innehaven och kassan är. Antalen kommer från importen, så en gammal import ger fel råd.
+const PF_OLD_DAYS = 30;
+function pfDatesHtml(){
+  const m = portfolioMeta();
+  const date = iso => `<b style="color:${daysAgo(iso) > PF_OLD_DAYS ? 'var(--amber)' : 'var(--text2)'}">${new Date(iso).toLocaleDateString('sv-SE', { day:'numeric', month:'short', year:'numeric' })}</b> (${agoText(iso)})`;
+  const parts = [m.imported_at ? 'Innehaven importerades ' + date(m.imported_at) : 'Importdatum saknas. Det sparas nästa gång du importerar innehaven'];
+  if(m.cash_at) parts.push('kassan angavs ' + date(m.cash_at));
+  const note = settingsCloudNote('Kassan och datumen');
+  return parts.join(' · ') + '.' + (note ? ' ' + escHtml(note) : '');
 }
 
 // ══════════ PORTFÖLJGRAF ══════════
@@ -719,7 +757,7 @@ async function renderPortfolioAnalyses(){
         <div><div style="font-weight:600">✦ ${escHtml(a.title||'Portföljanalys')}</div><div style="font-size:11px;color:var(--text3)">${d} · ${escHtml((a.model||'').replace('claude-',''))}</div></div>
         <span style="font-size:11px;color:var(--accent)">Visa ▾</span>
       </div>
-      <div id="an-${key}" style="display:none;margin-top:10px;padding-top:10px;border-top:1px solid var(--border);font-size:13px;line-height:1.55"><div class="memo">${formatMemo(a.answer||'')}</div>${screenerPanelHtml(a.answer||'', key)}</div>
+      <div id="an-${key}" style="display:none;margin-top:10px;padding-top:10px;border-top:1px solid var(--border);font-size:13px;line-height:1.55"><div class="memo">${formatMemo(a.answer||'')}</div>${screenerPanelHtml(a.answer||'', key, a)}</div>
     </div>`;
   }).join('');
   el.innerHTML = `<div style="font-weight:600;margin:18px 0 8px">Tidigare AI-analyser av portföljen <span class="muted" style="font-weight:400">· sparas automatiskt</span></div>${items}`;
@@ -727,7 +765,7 @@ async function renderPortfolioAnalyses(){
 
 // ══════════ PORTFÖLJGENOMLYSNING (Min portfölj + AI-fond) ══════════
 // Sista steget i tratten: en Portfolio Manager som inte tar in rådata själv utan
-// bygger på slutsatserna från de tidigare stegen – senaste CIO-analysen och
+// bygger på slutsatserna från de tidigare stegen – CIO-analysen och
 // riskbarometern – och ställer dem mot innehaven (vikt, sektor, valuta, utveckling).
 // Modell + tankenivå väljs på AI-kostnader → Modeller per analys (aiPick('app-portfolio')).
 const PM_TITLE_PORTFOLIO = 'Portföljgenomlysning · Min portfölj';
@@ -780,9 +818,12 @@ Strukturera analysen strikt enligt följande rubriker:
 ### 6. Maskinläsbar Screener-konfiguration
 Du MÅSTE avsluta hela ditt svar med ett strikt JSON-objekt omgivet av taggarna
 <screener_config> och </screener_config>. Denna JSON ska översätta din strategiska
-vägledning i punkt 5 till exakta filter för appens aktiescreener.
+vägledning i punkt 5 till exakta filter för appens aktiescreener: en eller flera
+filteruppsättningar i listan "sets", viktigast först och högst 4. Sektorer som behöver
+olika trösklar ska ligga i var sin uppsättning.
 
-Använd ENDAST följande nycklar i din JSON (sätt null om filtret inte ska användas):
+Använd ENDAST följande nycklar i varje uppsättning (sätt null om filtret inte ska användas):
+- "name": kort namn på vad du letar efter, t.ex. "Kvalitetsbanker"
 - "sectors": [array av strängar, t.ex. "Försvar", "Industri", "Hälsovård"]
 - "regions": [array av strängar, t.ex. "USA", "Sverige", "Norden"]
 - "max_pe": nummer eller null
@@ -793,12 +834,26 @@ Använd ENDAST följande nycklar i din JSON (sätt null om filtret inte ska anv�
 Exempel på output i slutet av din text:
 <screener_config>
 {
-  "sectors": ["Hälsovård", "Försvar"],
-  "regions": ["USA", "Sverige"],
-  "max_pe": 20,
-  "max_ev_ebitda": 12,
-  "min_roe": 15,
-  "require_positive_fcf": true
+  "sets": [
+    {
+      "name": "Defensiv kvalitet",
+      "sectors": ["Hälsovård", "Dagligvaror"],
+      "regions": ["USA", "Sverige"],
+      "max_pe": 20,
+      "max_ev_ebitda": 12,
+      "min_roe": 15,
+      "require_positive_fcf": true
+    },
+    {
+      "name": "Kvalitetsbanker",
+      "sectors": ["Finans"],
+      "regions": ["Norden"],
+      "max_pe": 14,
+      "max_ev_ebitda": null,
+      "min_roe": 12,
+      "require_positive_fcf": false
+    }
+  ]
 }
 </screener_config>
 
@@ -817,29 +872,77 @@ function cioConclusions(text) {
   return (keep.length ? keep.join('\n\n') : text || '').trim();
 }
 
-// Senaste hela CIO-analysen – motorns dagliga eller din egen knappkörning, den nyaste vinner.
-// Egna körningar som kapades eller avbröts hoppas över: sektorerna och Sverige-avsnittet ligger sist.
-async function latestCioDirective() {
-  const cands = [];
-  if(cloudEnabled && sb) {
-    try {
-      const { data } = await sb.from('cio_analysis').select('date,analysis,created_at').order('date', { ascending: false }).limit(1);
-      if(data && data[0]) cands.push({ source: 'motorns dagliga CIO-analys', ts: new Date(data[0].created_at || data[0].date).getTime(), text: data[0].analysis });
-    } catch(e) {}
-    if(currentUser) {
+// ── Vilken CIO-analys följer nästa steg? ──
+// Genomlysningen, AI-triagen och chatten följer samma: den nyaste, motorns dagliga eller din egen
+// senaste körning. Väljs på raden "CIO-direktiv" vid knapparna (inställningen 'cio_pref').
+const cioPref = () => ({ use: 'newest', max_age_days: 3, ...getSetting('cio_pref', {}) });
+function setCioPref(patch) { setSetting('cio_pref', { ...cioPref(), ...patch }); renderCioPicks(); }
+
+// Kandidaterna { engine, own } som { source, ts, text } eller null. Egna körningar som kapades eller
+// avbröts räknas inte: sektorerna och Sverige-avsnittet ligger sist.
+let cioCloudCache = null; // { at, uid, engine, own } – raden ritas på flera ställen
+async function cioCandidates() {
+  const uid = currentUser ? currentUser.id : null;
+  let c = cioCloudCache;
+  if(!c || c.uid !== uid || Date.now() - c.at > 60000) {
+    c = { at: Date.now(), uid, engine: null, own: null };
+    if(cloudEnabled && sb) {
+      let ok = true;
       try {
-        const { data } = await sb.from('analyses').select('created_at,answer').like('title', 'CIO-analys%').order('created_at', { ascending: false }).limit(5);
-        const a = (data || []).find(r => memoIsWhole(r.answer));
-        if(a) cands.push({ source: 'din senaste CIO-körning', ts: new Date(a.created_at).getTime(), text: a.answer });
-      } catch(e) {}
+        const { data, error } = await sb.from('cio_analysis').select('date,analysis,created_at').order('date', { ascending: false }).limit(1);
+        if(error) ok = false;
+        else if(data && data[0]) c.engine = { source: 'motorns dagliga CIO-analys', ts: new Date(data[0].created_at || data[0].date).getTime(), text: data[0].analysis };
+        if(uid) {
+          const r = await sb.from('analyses').select('created_at,answer').like('title', 'CIO-analys%').order('created_at', { ascending: false }).limit(5);
+          const a = (r.data || []).find(x => memoIsWhole(x.answer));
+          if(r.error) ok = false;
+          else if(a) c.own = { source: 'din senaste CIO-körning', ts: new Date(a.created_at).getTime(), text: a.answer };
+        }
+      } catch(e) { ok = false; }
+      if(ok) cioCloudCache = c;
     }
   }
   const local = aiAnalyses.find(a => (a.title || '').startsWith('CIO-analys') && memoIsWhole(a.answer));
-  if(local) cands.push({ source: 'din senaste CIO-körning', ts: local.ts, text: local.answer });
-  const best = cands.filter(c => c.text).sort((a, b) => b.ts - a.ts)[0];
-  if(!best) return null;
-  return { source: best.source, date: new Date(best.ts).toISOString().slice(0, 10),
-    age_days: Math.floor((Date.now() - best.ts) / 86400000), conclusions: cioConclusions(best.text) };
+  const own = newestCio(c.own, local && { source: 'din senaste CIO-körning', ts: local.ts, text: local.answer });
+  return { engine: c.engine, own };
+}
+const newestCio = (...list) => list.filter(x => x && x.text).sort((a, b) => b.ts - a.ts)[0] || null;
+
+// Direktivet som nästa steg får: den valda analysen, eller den nyaste om den valda inte finns.
+async function latestCioDirective() {
+  const c = await cioCandidates();
+  const best = c[cioPref().use] || newestCio(c.engine, c.own);
+  return best ? { source: best.source, date: new Date(best.ts).toLocaleDateString('sv-SE'),
+    age_days: daysAgo(best.ts), conclusions: cioConclusions(best.text) } : null;
+}
+
+// Frågar innan en för gammal analys får styra. true = kör.
+function cioAgeOk(cio) {
+  const max = cioPref().max_age_days;
+  return !cio || cio.age_days <= max || confirm(`CIO-analysen som ska styra är ${cio.age_days} dagar gammal (${cio.source}, ${cio.date}). Din gräns är ${max} ${max === 1 ? 'dag' : 'dagar'}.
+
+OK = kör ändå  ·  Avbryt = kör en ny CIO-analys på Översikt först`);
+}
+const CIO_AGE_STOP = 'Avbrutet, inget AI-anrop gjordes. Kör en ny CIO-analys på Översikt, eller ändra gränsen på raden CIO-direktiv.';
+
+// Fyller raderna "CIO-direktiv" (.cio-pick): vilken analys som följs, hur gammal den är, och valen.
+async function renderCioPicks() {
+  if(!document.querySelector('.cio-pick')) return;
+  const c = await cioCandidates(), pref = cioPref(), newest = newestCio(c.engine, c.own);
+  let html = 'CIO-direktiv: ingen analys hittades. Kör CIO-analysen på Översikt först för ett skarpare resultat.';
+  if(newest) {
+    const used = c[pref.use] || newest, old = daysAgo(used.ts) > pref.max_age_days;
+    const name = x => (x === c.engine ? 'motorns dagliga' : 'din körning') + ' ' + cioStamp(x.ts);
+    const opt = (v, txt, off) => `<option value="${v}"${pref.use === v ? ' selected' : ''}${off ? ' disabled' : ''}>${escHtml(txt)}</option>`;
+    html = `<label>CIO-direktiv <select class="filter-input" onchange="setCioPref({use:this.value})">
+        ${opt('newest', 'Nyaste: ' + name(newest))}
+        ${opt('engine', c.engine ? 'Alltid ' + name(c.engine) : 'Motorns dagliga saknas', !c.engine)}
+        ${opt('own', c.own ? 'Alltid ' + name(c.own) : 'Ingen hel egen körning', !c.own)}</select></label>
+      <span class="cio-age" style="color:${old ? 'var(--amber)' : 'var(--text3)'}">${old ? '⚠ ' : ''}${agoText(used.ts)}</span>
+      <label>Fråga när den är äldre än <select class="filter-input" onchange="setCioPref({max_age_days:+this.value})">${[1, 2, 3, 5, 7, 14].map(n =>
+        `<option value="${n}"${n === pref.max_age_days ? ' selected' : ''}>${n}</option>`).join('')}</select> dagar</label>`;
+  }
+  document.querySelectorAll('.cio-pick').forEach(el => { el.innerHTML = html; });
 }
 
 // Riskbarometern: VIX, SKEW och guldets trend (samma uträkning som CIO-underlaget).
@@ -857,15 +960,20 @@ function screenerCapabilities() {
     .map(e => e.textContent.replace(/[^\p{L}\s-]/gu, '').trim()).filter(t => t && !/^Alla/.test(t));
   return {
     countries: labels('#section-screener [data-r]'),
-    sectors: labels('#section-screener [data-s]'),
+    sectors: Object.fromEntries(Object.entries(SECTOR_MAP).map(([name, m]) => [name, m.desc])),
     sortable_columns: Object.values(COL_DEFS).map(d => d.label).filter(l => !['Marknad', 'Sektor', 'Kurs', 'Valuta'].includes(l)),
     numeric_filters: ['max_pe', 'max_ev_ebitda', 'min_roe', 'require_positive_fcf'],
-    how_it_works: 'Filtrerar på land och sektor (flera kan kombineras) samt P/E-tak, EV/EBITDA-tak, lägsta ROE och positivt fritt kassaflöde. Sorterar på en kolumn i taget.'
+    how_it_works: 'Filtrerar på land och sektor (flera kan kombineras) samt P/E-tak, EV/EBITDA-tak, lägsta ROE och positivt fritt kassaflöde. Alla filter i en uppsättning gäller samtidigt, för alla dess sektorer. Sorterar på en kolumn i taget.',
+    limits: [
+      'Banker har varken EV/EBITDA eller fritt kassaflöde, så max_ev_ebitda och require_positive_fcf tar bort alla banker. För försäkringsbolag säger talen inget om värderingen. Lägg Finans i en egen uppsättning med max_ev_ebitda null och require_positive_fcf false, och styr med P/E och ROE.',
+      'Ett tak på P/E eller EV/EBITDA stänger ute alla förlustbolag och kan stänga ute ett helt tema. I december 2026 hade försvarsbolagen Saab, BAE Systems och Rheinmetall P/E 49, 30 och 27, så ett tak på 22 tog bort alla tre. Är temat viktigare än priset: sätt null och låt AI-triagen väga priset.'
+    ]
   };
 }
 
 // Innehav → portföljstruktur med vikter (inkl. kassa) samt sektor- och valutafördelning.
-function pmStructure(holdings, cashSek) {
+// checks = portföljens importkontroll (portfolioMeta) – innehav med osäkra siffror pekas ut för modellen.
+function pmStructure(holdings, cashSek, checks = {}) {
   const secSek = holdings.reduce((s, h) => s + (h.value_sek || 0), 0);
   const total = secSek + (cashSek || 0);
   const pct = v => total ? pmR(v / total * 100) : null;
@@ -874,7 +982,11 @@ function pmStructure(holdings, cashSek) {
     for(const h of holdings) if(h.value_sek != null) { const k = h[key] || 'okänd'; m[k] = (m[k] || 0) + h.value_sek; }
     return Object.fromEntries(Object.entries(m).sort((a, b) => b[1] - a[1]).map(([k, v]) => [k, pct(v)]));
   };
+  const label = h => `${h.name} (${h.ticker})`;
+  const missing = holdings.filter(h => h.value_sek == null).map(label);
+  const deviated = holdings.filter(h => checks[h.ticker]).map(h => ({ holding: label(h), our_value_sek: checks[h.ticker].ours, avanza_value_sek: checks[h.ticker].avanza }));
   return {
+    ...(missing.length || deviated.length ? { data_quality: { missing_price: missing, value_deviated_at_import: deviated } } : {}),
     total_value_sek: Math.round(total), securities_value_sek: Math.round(secSek),
     cash_sek: Math.round(cashSek || 0), cash_pct: pct(cashSek || 0),
     sector_weights_pct: sumBy('sector'), currency_weights_pct: sumBy('currency'),
@@ -895,7 +1007,9 @@ function pmPortfolioStructure() {
   }));
   const cost = pfEnriched.reduce((s, e) => s + (e.plSek != null ? e.valSek - e.plSek : 0), 0);
   const pl = pfEnriched.reduce((s, e) => s + (e.plSek != null ? e.plSek : 0), 0);
-  return { name: 'Min portfölj (Avanza)', ...pmStructure(holdings, portfolioCash),
+  const meta = portfolioMeta(), day = iso => iso ? new Date(iso).toLocaleDateString('sv-SE') : null;
+  return { name: 'Min portfölj (Avanza)', imported_at: day(meta.imported_at), cash_updated_at: day(meta.cash_at),
+    ...pmStructure(holdings, portfolioCash, meta.checks || {}),
     total_return_vs_cost_pct: cost > 0 ? pmR(pl / cost * 100) : null };
 }
 
@@ -931,9 +1045,9 @@ function pmUserMessage(ctx) {
 Om underlaget:
 - Alla belopp är i SEK, redan omräknade av plattformen. weight_pct är andel av portföljens totala värde inklusive kassa; sector_weights_pct och currency_weights_pct summerar innehaven på samma sätt.
 - return_vs_gav_pct / return_since_purchase_pct = kursutveckling mot anskaffningskursen i aktiens egen valuta (valutaeffekten ingår inte). return_1y_pct = kursutveckling senaste året.
-- cio_directive är slutsatserna ur den senaste CIO-analysen (allokering & regim, megatrender & geopolitik, sektorallokering, systemisk risk); age_days = hur gammal den är. Är den null finns ingen CIO-analys – säg det och utgå från riskbarometern.
-- risk_barometer: värde, förändring 1/3/6 månader och läge mot 50-dagarssnitt.${ctx.portfolio.mandate ? '\n- mandate är fondens förvaltningsmandat (ägarens instruktioner). Håll åtgärderna inom mandatet eller motivera uttryckligen varför det bör ändras.' : ''}
-- screener_capabilities beskriver vad plattformens Aktiescreener faktiskt kan. Använd i screener_config bara sektor- och landnamn som står i dess listor (stavade exakt så). Filter den saknar, t.ex. FCF-marginal, kan du nämna i avsnitt 5 som något att kontrollera per bolag i Aktiedetalj (Institutionell djupanalys).
+- cio_directive är slutsatserna ur CIO-analysen som ska följas (allokering & regim, megatrender & geopolitik, sektorallokering, systemisk risk); age_days = hur gammal den är. Är den null finns ingen CIO-analys – säg det och utgå från riskbarometern.
+- risk_barometer: värde, förändring 1/3/6 månader och läge mot 50-dagarssnitt.${ctx.portfolio.mandate ? '\n- mandate är fondens förvaltningsmandat (ägarens instruktioner). Håll åtgärderna inom mandatet eller motivera uttryckligen varför det bör ändras.' : ''}${'imported_at' in ctx.portfolio ? '\n- imported_at = när innehaven senast importerades från Avanza, cash_updated_at = när kassan senast angavs (null = okänt). Är något av dem okänt eller mer än en månad gammalt: säg i avsnitt 1 att antal och kassa ska stämmas av före handel.' : ''}${ctx.portfolio.data_quality ? '\n- data_quality räknar upp innehav med osäkra siffror. missing_price: kursen saknas, så innehavet ingår inte i vikterna. value_deviated_at_import: vårt värde avvek mer än 10 % från Avanzas vid importen, troligen för att tickern pekar på fel börs eller valuta. Dra inga slutsatser av de innehavens siffror och föreslå ingen affär i dem. Skriv i avsnitt 1 att de behöver kontrolleras.' : ''}
+- screener_capabilities beskriver vad plattformens Aktiescreener faktiskt kan. Använd i screener_config bara länder ur countries och sektorer ur sectors, stavade exakt så (texten efter sektorn säger vad den omfattar). Läs limits innan du sätter trösklar. Filter den saknar, t.ex. FCF-marginal, kan du nämna i avsnitt 5 som något att kontrollera per bolag i Aktiedetalj (Institutionell djupanalys).
 - null eller saknade fält betyder att datan inte gick att hämta. Hitta inte på siffror för dem.
 - Investeraren är en svensk privatperson som räknar i SEK (investor). När du anger målnivå för kassan: säg konkret var kassan ska ligga för en svensk sparare – t.ex. sparkonto med statlig insättningsgaranti, en kort räntefond eller statsskuldväxlar – och ungefär vilken ränta det ger i SEK utifrån Riksbankens styrränta (riksbank_policy_rate_pct). Amerikanska T-bill-räntor gäller bara den som håller USD och tar valutarisk – säg det i så fall uttryckligen.
 - Skriv alltid bolagets namn i klartext tillsammans med tickern, t.ex. "Take-Two Interactive (TTWO)" – i åtgärdslistan och i analysen.
@@ -957,19 +1071,26 @@ async function runPortfolioReview(kind, fundId) {
   }
   const fund = kind === 'fund' ? aiFunds.find(f => f.id === fundId) : null;
   if(kind === 'fund' ? !fund : !pfEnriched.length) return;
-  // Månadens ombalansering: erbjud att avsluta perioden i AI:ns träffsäkerhet först,
-  // så att de nya råden räknas i en ny period.
-  await maybeStartNewPeriod();
   const id = ++pmRunId, live = () => id === pmRunId;
   const setBtn = (disabled, label) => { const b = document.getElementById(btnId); if(b && live()) { b.disabled = disabled; b.textContent = label; } };
   const status = txt => { if(live()) memoStatus(getOut(), txt); };
   setBtn(true, '✦ Genomlyser…');
 
-  status('Samlar underlag: innehav och vikter, senaste CIO-direktivet och riskbarometern…');
+  const cio = await latestCioDirective();
+  if(!cioAgeOk(cio)) {
+    const out = getOut();
+    if(live() && out) out.innerHTML = `<div class="info-msg" style="margin:0">${CIO_AGE_STOP}</div>`;
+    return setBtn(false, '✦ Kör Portföljgenomlysning');
+  }
+  // Månadens ombalansering: erbjud att avsluta perioden i AI:ns träffsäkerhet först,
+  // så att de nya råden räknas i en ny period.
+  await maybeStartNewPeriod();
+
+  status('Samlar underlag: innehav, vikter och riskbarometern…');
   let ctx;
   try {
-    const [portfolio, cio, risk, rates] = await Promise.all([
-      kind === 'fund' ? pmFundStructure(fund) : pmPortfolioStructure(), latestCioDirective(), pmRiskBarometer(),
+    const [portfolio, risk, rates] = await Promise.all([
+      kind === 'fund' ? pmFundStructure(fund) : pmPortfolioStructure(), pmRiskBarometer(),
       fetch('/api/rates').then(r => r.json()).catch(() => ({}))
     ]);
     // Investeraren är svensk: kassan ska bedömas i SEK, inte mot amerikanska T-bill-räntor.
@@ -994,7 +1115,10 @@ async function runPortfolioReview(kind, fundId) {
 
   const costMeta = result.cost;
   const title = kind === 'fund' ? `Portföljgenomlysning · ${isModelFund(fund) ? 'Modellportfölj' : 'AI-fond'}: ${fund.name}` : PM_TITLE_PORTFOLIO;
-  saveAnalysis({ ts: Date.now(), title, model: pick.model, answer: result.text, cost: costMeta });
+  const ts = Date.now();
+  const basis = [cio ? `${cio.source} (${cio.date})` : 'ingen CIO-analys',
+    kind === 'fund' ? null : ctx.portfolio.imported_at ? 'innehav importerade ' + ctx.portfolio.imported_at : 'innehav med okänt importdatum'].filter(Boolean).join(', ');
+  saveAnalysis({ ts, title, model: pick.model, answer: `_Byggde på: ${basis}._\n\n${result.text}`, cost: costMeta });
   // Åtgärderna till beslutsloggen (AI:ns träffsäkerhet). Kursen hämtas av recordDecisions,
   // så att den är i samma enhet som kurshistoriken (portföljvyn räknar om pence → pund).
   const decs = parseTagJson(result.text, 'decisions');
@@ -1005,32 +1129,35 @@ async function runPortfolioReview(kind, fundId) {
   }
   const out = getOut();
   if(live() && out) {
-    const cio = ctx.cio_directive ? `CIO-direktiv: ${ctx.cio_directive.source} (${ctx.cio_directive.date})` : 'utan CIO-direktiv';
     out.innerHTML = `<div class="memo">${formatMemo(result.text)}</div>
-      ${screenerPanelHtml(result.text, 'pm-live') || (result.cut
+      ${screenerPanelHtml(result.text, 'pm' + ts, { title, ts }) || (result.cut
         ? memoCutHtml('app-portfolio', body, 'Screenerfiltren i slutet saknas' + (Array.isArray(decs) ? '.' : ', och åtgärderna följs inte upp i AI:ns träffsäkerhet.'))
         : '<div class="deep-meta" style="border:none">Modellen skickade ingen giltig screener-konfiguration.</div>')}
-      <div class="deep-meta">Sparad i Sparade analyser · ${escHtml(cio)} · ${escHtml(costMeta)}${currentUser ? '' : ' · logga in för att kostnaden ska synas i AI-kostnader'}</div>`;
+      <div class="deep-meta">Sparad i Sparade analyser · byggde på ${escHtml(basis)} · ${escHtml(costMeta)}${currentUser ? '' : ' · logga in för att kostnaden ska synas i AI-kostnader'}</div>`;
+    fillScreenerCounts(out);
   }
   setBtn(false, '↻ Kör ny genomlysning');
 }
 
 // ── <screener_config> → Aktiescreenern ──
-// Genomlysningen avslutar med ett JSON-block (avsnitt 6). Vi tolkar det, matchar
-// sektor- och landnamnen mot screenerns egna chips och fyller i filtren på knapptryck.
+// Genomlysningen avslutar med ett JSON-block (avsnitt 6): en eller flera filteruppsättningar. Vi
+// tolkar det, matchar sektor- och landnamnen mot screenerns egna chips och fyller i filtren på
+// knapptryck. Genomlysningar från före 2026-12-08 har en enda uppsättning utan "sets".
 function parseScreenerConfig(text) {
-  const m = (text || '').match(/<screener_config>\s*([\s\S]*?)\s*<\/screener_config>/);
-  if(!m) return null;
-  try {
-    const j = JSON.parse(m[1].replace(/^```(?:json)?\s*/, '').replace(/\s*```$/, ''));
-    return (j && typeof j === 'object' && !Array.isArray(j)) ? j : null;
-  } catch(e) { return null; }
+  const j = parseTagJson(text, 'screener_config');
+  const sets = (Array.isArray(j && j.sets) ? j.sets : [j]).filter(s => s && typeof s === 'object' && !Array.isArray(s));
+  return sets.length ? sets.slice(0, 6) : null;
 }
 
 // Engelska/alternativa namn som modellen kan tänkas använda → screenerns sektorchips.
-const SCREENER_SECTOR_ALIAS = { technology: 'Teknik', tech: 'Teknik', semiconductors: 'Halvledare', healthcare: 'Hälsovård',
-  financials: 'Finans', financialservices: 'Finans', industrials: 'Industri', energy: 'Energi',
-  consumer: 'Konsument', consumercyclical: 'Konsument', defense: 'Försvar', aerospacedefense: 'Försvar' };
+const SCREENER_SECTOR_ALIAS = { technology: 'Teknik', tech: 'Teknik', semiconductors: 'Halvledare', healthcare: 'Hälsovård', läkemedel: 'Hälsovård',
+  financials: 'Finans', financialservices: 'Finans', bank: 'Finans', banker: 'Finans', försäkring: 'Finans',
+  industrials: 'Industri', energy: 'Energi', oljaochgas: 'Energi', oljagas: 'Energi',
+  consumer: 'Konsument', consumercyclical: 'Konsument', sällanköp: 'Konsument', sällanköpsvaror: 'Konsument', defense: 'Försvar', aerospacedefense: 'Försvar',
+  utilities: 'Kraftförsörjning', kraft: 'Kraftförsörjning', elnät: 'Kraftförsörjning', kraftnät: 'Kraftförsörjning',
+  consumerdefensive: 'Dagligvaror', consumerstaples: 'Dagligvaror', dagligvaruhandel: 'Dagligvaror',
+  basicmaterials: 'Råvaror', materials: 'Råvaror', material: 'Råvaror', gruvor: 'Råvaror',
+  realestate: 'Fastigheter', communicationservices: 'Kommunikation', communications: 'Kommunikation', telekom: 'Kommunikation', telecom: 'Kommunikation', media: 'Kommunikation' };
 
 function resolveScreenerConfig(cfg) {
   const norm = s => String(s || '').toLowerCase().replace(/[^\p{L}]/gu, '');
@@ -1041,17 +1168,17 @@ function resolveScreenerConfig(cfg) {
   };
   const regionMap = chipMap('#region-filters [data-r]', 'r');
   const sectorMap = chipMap('#sector-filters [data-s]', 's');
-  const regionLabel = code => { const c = document.querySelector(`#region-filters [data-r="${code}"]`); return c ? c.textContent.replace(/[^\p{L}\s-]/gu, '').trim() : code; };
   const unknown = [];
   const pick = (list, map, alias) => [...new Set((Array.isArray(list) ? list : []).map(x => {
     const hit = map[norm(x)] || (alias && alias[norm(x)]);
     if(!hit) unknown.push(String(x));
     return hit;
   }).filter(Boolean))];
-  const regions = pick(cfg.regions, regionMap);
+  const regions = pick(cfg.regions, regionMap), sectors = pick(cfg.sectors, sectorMap, SCREENER_SECTOR_ALIAS);
   const posNum = v => (typeof v === 'number' && isFinite(v) && v > 0) ? v : null;
   return {
-    regions, regionLabels: regions.map(regionLabel), sectors: pick(cfg.sectors, sectorMap, SCREENER_SECTOR_ALIAS),
+    name: typeof cfg.name === 'string' && cfg.name.trim() ? cfg.name.trim().slice(0, 60) : sectors.join(', ') || 'Alla sektorer',
+    regions, sectors,
     num: { maxPe: posNum(cfg.max_pe), maxEvEbitda: posNum(cfg.max_ev_ebitda),
            minRoe: (typeof cfg.min_roe === 'number' && isFinite(cfg.min_roe)) ? cfg.min_roe : null,
            posFcf: cfg.require_positive_fcf === true },
@@ -1059,42 +1186,67 @@ function resolveScreenerConfig(cfg) {
   };
 }
 
-// Knapp-panel under en genomlysning (live eller i en sparad lista). `key` skiljer
-// panelerna åt när flera visas samtidigt.
-const screenerCfgs = {};
-function screenerPanelHtml(text, key) {
-  const cfg = parseScreenerConfig(text);
-  if(!cfg) return '';
-  const r = resolveScreenerConfig(cfg);
-  screenerCfgs[key] = r;
-  const parts = [
-    'Sektorer: ' + (r.sectors.length ? r.sectors.join(', ') : 'alla'),
-    'Marknader: ' + (r.regionLabels.length ? r.regionLabels.join(', ') : 'alla')
-  ];
-  if(r.num.maxPe != null) parts.push('P/E ≤ ' + r.num.maxPe);
-  if(r.num.maxEvEbitda != null) parts.push('EV/EBITDA ≤ ' + r.num.maxEvEbitda);
-  if(r.num.minRoe != null) parts.push('ROE ≥ ' + r.num.minRoe + ' %');
-  if(r.num.posFcf) parts.push('positivt fritt kassaflöde');
-  return `<div class="info-msg" style="margin:14px 0 0;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
-    <span><b>Screener-filter från genomlysningen:</b> ${escHtml(parts.join(' · '))}${r.unknown.length ? `<br><span style="color:var(--text3)">Finns inte i screenern, hoppas över: ${escHtml(r.unknown.join(', '))}</span>` : ''}</span>
-    <button class="action-btn" onclick="event.stopPropagation();applyScreenerCfg('${escQuote(key)}')">⚡ Applicera AI:ns filter i Screenern</button>
+// Knapp-panel under en genomlysning (live eller i en sparad lista), en rad per uppsättning. key skiljer
+// panelerna åt när flera visas samtidigt. origin = { title, ts } för genomlysningen filtren kom från.
+const screenerCfgs = {}; // key → { sets, origin }
+function screenerPanelHtml(text, key, origin) {
+  const raw = parseScreenerConfig(text);
+  if(!raw) return '';
+  const sets = raw.map(resolveScreenerConfig);
+  screenerCfgs[key] = { sets, origin };
+  return `<div class="info-msg scr-sets"><b>Screenerfilter från genomlysningen</b>${sets.map((r, i) => `
+    <div class="scr-set"><span><b>${escHtml(r.name)}</b> · ${escHtml(screenerFilterText(r))}${r.unknown.length ? `<br><span style="color:var(--text3)">Finns inte i screenern, hoppas över: ${escHtml(r.unknown.join(', '))}${r.sectors.length ? '' : '. Filtret gäller därför alla sektorer'}</span>` : ''}</span>
+      <button class="action-btn" onclick="event.stopPropagation();applyScreenerCfg('${escQuote(key)}',${i})">⚡ Applicera i Screenern<span class="scr-count" data-key="${escHtml(key)}" data-i="${i}"></span></button></div>`).join('')}
   </div>`;
 }
 
-function applyScreenerCfg(key) {
-  const r = screenerCfgs[key];
+// Träffantalet på knapparna, så att för hårda filter syns innan man öppnar screenern. Hämtas när
+// panelen blir synlig – en sparad lista kan ha hundratals.
+async function fillScreenerCounts(root) {
+  await Promise.all([...root.querySelectorAll('.scr-count:empty')].map(async el => {
+    const cfg = screenerCfgs[el.dataset.key], set = cfg && cfg.sets[el.dataset.i];
+    if(!set) return;
+    el.textContent = ' · …';
+    try {
+      const r = await fetchScreener(screenerQuery(set, { size: 1 }));
+      el.textContent = ` · ${r.tradableFilter && r.tradableFilter.estimated ? '≈ ' : ''}${fmtSekNum(r.total || 0, 0)} ${r.total === 1 ? 'träff' : 'träffar'}`;
+      if(!r.total) el.closest('.scr-set').firstElementChild.insertAdjacentHTML('beforeend', '<br><span style="color:var(--amber)">Inget bolag klarar alla trösklar samtidigt. Öppna ändå och höj eller ta bort något av filtren.</span>');
+    } catch(e) { el.textContent = ' · antal okänt'; }
+  }));
+}
+
+function applyScreenerCfg(key, i = 0) {
+  const r = screenerCfgs[key] && screenerCfgs[key].sets[i];
   if(!r) return;
   activeRegions = new Set(r.regions);
   activeSectors = new Set(r.sectors);
   numFilters = { ...r.num };
   screenerPage = 0;
+  screenerOrigin = { key, i, filters: screenerFilterKey() };
   paintFilterChips();
   paintNumFilters();
-  const o = document.getElementById('screener-origin');
-  if(o) o.innerHTML = `<div class="info-msg" style="display:flex;justify-content:space-between;gap:10px">
-    <span>✦ Filtren är ifyllda från Portföljgenomlysningen. Djupanalysera kandidaterna i Aktiedetalj innan du agerar.</span>
-    <span style="cursor:pointer" onclick="document.getElementById('screener-origin').innerHTML=''">×</span></div>`;
   showSection('screener'); // → loadScreener() med de nya filtren
+}
+
+// Varifrån screenerns filter kom: genomlysningen, dess datum och uppsättningen – med knappar till de
+// andra uppsättningarna. null = filtren är satta för hand.
+let screenerOrigin = null; // { key, i, filters } – filters = screenerFilterKey() när de fylldes i
+function screenerOriginText() {
+  const cfg = screenerOrigin && screenerCfgs[screenerOrigin.key];
+  if(!cfg) return '';
+  const o = cfg.origin || {};
+  return `${o.title || 'Portföljgenomlysning'}${o.ts ? ' ' + cioStamp(o.ts) : ''}, uppsättningen ${cfg.sets[screenerOrigin.i].name}` +
+    (screenerFilterKey() === screenerOrigin.filters ? '' : ' (ändrad för hand)');
+}
+function renderScreenerOrigin() {
+  const el = document.getElementById('screener-origin');
+  if(!el) return;
+  const cfg = screenerOrigin && screenerCfgs[screenerOrigin.key];
+  if(!cfg) { el.innerHTML = ''; return; }
+  const others = cfg.sets.map((s, i) => i === screenerOrigin.i ? '' : `<button class="ghost-btn" style="padding:3px 10px;font-size:11px" onclick="applyScreenerCfg('${escQuote(screenerOrigin.key)}',${i})">⚡ ${escHtml(s.name)}</button>`).join(' ');
+  el.innerHTML = `<div class="info-msg" style="display:flex;justify-content:space-between;gap:10px">
+    <span>✦ Filtren kommer från <b>${escHtml(screenerOriginText())}</b>. Djupanalysera kandidaterna i Aktiedetalj innan du agerar.${others ? `<br><span style="display:inline-flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:6px">Byt uppsättning: ${others}</span>` : ''}</span>
+    <span style="cursor:pointer" onclick="screenerOrigin=null;renderScreenerOrigin()">×</span></div>`;
 }
 
 async function avanzaGet(path) {

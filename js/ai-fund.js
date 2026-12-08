@@ -284,7 +284,7 @@ async function renderFundDetail(f, view){
     <div style="margin-bottom:12px"><button class="ghost-btn" onclick="${model ? 'backToModelList()' : 'backToFundList()'}">← ${model ? 'Alla modellportföljer' : 'Alla AI-fonder'}</button></div>
     <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px">
       <div><div style="font-size:18px;font-weight:600">${escHtml(f.name)}</div><div style="font-size:12px;color:var(--text3)">${model ? 'Egen modellportfölj (fiktiv)' : escHtml(aiModelName(f.model)) + ' · ' + (f.web?'webbsök på':'utan webbsök')} · skapad ${created}${f.lastReevalAt ? ' · omvärderad ' + new Date(f.lastReevalAt).toLocaleDateString('sv-SE') : ''}</div></div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="action-btn" id="aif-review-btn" onclick="runPortfolioReview('fund','${fid}')" title="Portfolio Manager: stresstestar fonden mot senaste CIO-analysen och riskbarometern">✦ Kör Portföljgenomlysning</button>${model ? '' : `<button class="action-btn" id="aif-reeval-btn" onclick="reevalAIFund('${fid}')">↻ Låt AI omvärdera</button>`}<button class="ghost-btn" onclick="deleteAIFund('${escQuote(f.id)}')">Ta bort</button></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="action-btn" id="aif-review-btn" onclick="runPortfolioReview('fund','${fid}')" title="Portfolio Manager: stresstestar fonden mot CIO-analysen och riskbarometern">✦ Kör Portföljgenomlysning</button>${model ? '' : `<button class="action-btn" id="aif-reeval-btn" onclick="reevalAIFund('${fid}')">↻ Låt AI omvärdera</button>`}<button class="ghost-btn" onclick="deleteAIFund('${escQuote(f.id)}')">Ta bort</button></div>
     </div>
     ${model ? '' : `<div class="pf-card" style="display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin-bottom:14px">
       <label style="font-size:12px;color:var(--text2);display:flex;align-items:center;gap:6px">Omvärdering:
@@ -303,6 +303,7 @@ async function renderFundDetail(f, view){
       ${totalCost ? `<div class="kpi-card"><div class="kpi-label">AI-kostnad hittills</div><div class="kpi-value">$${totalCost.toFixed(3)}</div><div class="kpi-sub muted">≈ ${fmtSekNum(totalCost*10.5,0)} kr · ${nReeval} körning${nReeval===1?'':'ar'}</div></div>` : ''}
     </div>
     ${model ? modelBuyFormHtml(f) : ''}
+    <div class="cio-pick"></div>
     <div style="margin:-6px 0 12px">${aiGuideHtml('pm')}</div>
     <div id="aif-review-out" class="memo-box"></div>
     ${f.lastReevalError ? `<div class="info-msg" style="margin-bottom:14px;background:rgba(239,68,68,0.08);border-color:rgba(239,68,68,0.25);color:var(--red)">⚠ Senaste omvärdering misslyckades (${new Date(f.lastReevalError.date).toLocaleString('sv-SE')}): ${escHtml(f.lastReevalError.message)}</div>` : ''}
@@ -318,6 +319,7 @@ async function renderFundDetail(f, view){
         ${l.commentary ? `<div style="font-size:13px;margin:4px 0">${escHtml(l.commentary)}</div>` : ''}
         ${(l.changes && l.changes.length) ? `<div style="font-size:12px;color:var(--text2);line-height:1.7">${l.changes.map(changeLabel).join('<br>')}</div>` : ''}
       </div>`).join('')}</div>` : ''}`;
+  renderCioPicks();
   drawFundLine(await buildFundSeries(f, total));
   // Auto-omvärdering när intervallet passerat och användaren aktiverat det (endast medan appen är öppen).
   if(f.reevalIntervalDays && f.autoReeval && due && !aifAutoTriggered.has(f.id)){

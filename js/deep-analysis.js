@@ -292,7 +292,7 @@ function deepUserMessage(ctx) {
 
 Om underlaget:
 - Fält som slutar på _mn är belopp i miljoner i bolagets rapportvaluta (financial_currency). Börsvärde, EV och kurser är i handelsvalutan (currency).
-- Skiljer sig valutorna åt är EV, EV/EBITDA, P/S och FCF-yield redan omräknade av plattformen; currency_note visar kursen eller varför ett tal saknas. Räkna inte om dem själv.
+- Skiljer sig valutorna åt är EV, EV/EBITDA, P/S, P/B, forward P/E och FCF-yield redan omräknade av plattformen där det behövs; currency_note visar kursen eller varför ett tal saknas. Räkna inte om dem själv.
 - historical_annual är bolagets räkenskapsår, 4–5 år bakåt (mer historik finns inte). Multiplarna där är beräknade på kursen vid respektive bokslut och är underlaget för 4–5-årssnitten.
 - risk_regime-serierna visar värde, förändring 1 och 3 månader samt läge mot 50-dagarssnitt. HYG är en high yield-kreditfond: fallande HYG = vidgade kreditspreadar.
 - Sektorkollegor ingår inte i underlaget.
@@ -306,9 +306,9 @@ ${JSON.stringify(ctx, null, 1)}
 
 // Enkel markdown → HTML för promemorian (rubriker, listor, tabeller, fetstil). Escapar först.
 function formatMemo(md) {
-  // Maskinläsbara block (portföljgenomlysningens <screener_config>) visas inte som text –
+  // Maskinläsbara block (t.ex. portföljgenomlysningens <screener_config>) visas inte som text –
   // även ett halvfärdigt block under strömningen döljs.
-  md = md.replace(/<(screener_config|decisions|decision)>[\s\S]*?(<\/\1>|$)/g, '').trimEnd();
+  md = md.replace(/<(screener_config|decisions|decision|gross_list)>[\s\S]*?(<\/\1>|$)/g, '').trimEnd();
   const inline = s => escHtml(s)
     .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
     .replace(/\*(?!\s)([^*]+?)\*/g, '<em>$1</em>')

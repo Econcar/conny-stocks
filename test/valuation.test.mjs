@@ -65,12 +65,36 @@ test('saknad växelkurs eller saknat tal: EV och EV/EBITDA blir null, med orsake
   assert.match(tradingMultiples({ ...azn, debt: null, ebitda: 0 }, trade, perUsd).currencyNote, /saknar skuld, EBITDA/);
 });
 
+test('forward P/E och P/B: valutan avgörs mot P/E och P/E × ROE', () => {
+  // Yahoos tal 2026-12-08. [ticker, handelsvaluta, rapportvaluta, P/E, forward P/E, P/B, ROE %, rätt forward P/E, rätt P/B]
+  const rates = { ...perUsd, SEK: 10.341, EUR: 0.9197, NOK: 9.864, TWD: 31.1, CHF: 0.855, GBP: 0.7685 };
+  const NOK = { ccy: 'NOK', div: 1 }, CHF = { ccy: 'CHF', div: 1 };
+  for (const [ticker, trade, fin, pe, forwardPe, pb, roe, wantPe, wantPb] of [
+    ['NDA-SE.ST', SEK, 'EUR', 12.1, 132.1, 19.6, 14.9, 11.7, 1.74],     // båda i euro
+    ['ABB.ST', SEK, 'USD', 32.3, 31.8, 91.3, 31.3, 31.8, 8.83],         // forward P/E i kronor, P/B i dollar
+    ['IPCO.ST', SEK, 'USD', 41.2, 228, 31.5, 8.3, 22.0, 3.05],          // vinsten väntas dessutom fördubblas
+    ['EQNR.OL', NOK, 'USD', 8.3, 8.2, 2.2, 27.7, 8.2, 2.2],             // båda redan i kronor
+    ['BNOR.OL', NOK, 'USD', 528.9, 7.2, null, 1, 7.2, null],            // en ovanlig vinständring är inte ett valutafel
+    ['AZN.L', PENCE, 'USD', 27.6, 17.2, 583.9, 22.6, 17.2, 5.84],       // pence, men eget kapital i pund
+    ['ALC.SW', CHF, 'USD', 58.7, 17.7, 1.7, 3.03, 17.7, 1.7],           // växelkurs nära 1: rör inte forward P/E
+    ['TSM', USD, 'TWD', 22.1, 14.5, 65.4, 41.8, 14.5, null]             // ett depåbevis är fem aktier: ingen valuta passar
+  ]) {
+    const m = tradingMultiples({ finCurrency: fin, mcap: 1, pe, forwardPe, pb, roe }, trade, rates);
+    near(m.forwardPe, wantPe, 0.11, ticker + ' forward P/E');
+    if (wantPb == null) assert.equal(m.pb, null, ticker); else near(m.pb, wantPb, 0.03, ticker + ' P/B');
+  }
+  const nordea = { finCurrency: 'EUR', mcap: 1, pe: 12.1, forwardPe: 132.1, pb: 19.6, roe: 14.9 };
+  for (const gap of [{ pe: null }, { roe: -3 }]) assert.equal(tradingMultiples({ ...nordea, ...gap }, SEK, rates).pb, null);
+  assert.deepEqual([tradingMultiples(nordea, SEK, {}).forwardPe, tradingMultiples({ ...nordea, finCurrency: 'SEK' }, SEK, {}).forwardPe], [null, 132.1]);
+  assert.equal(tradingMultiples({ finCurrency: 'EUR', mcap: 1 }, SEK, rates).forwardPe, undefined);
+});
+
 test('P/S, P/B och FCF-yield har samma valutafel', () => {
   const azn = { ...MIXED[0][2], revenue: 62384, fcf: 5628, ps: 48.5, pb: 58.5 };
   const m = tradingMultiples(azn, SEK, perUsd);
   near(m.ps, 4.7, 0.05, 'P/S');
   near(m.fcfYield, 1.9, 0.05, 'FCF-yield');
-  assert.equal(m.pb, null); // går inte att rätta – Yahoos eget kapital per aktie har växlande valuta
+  assert.equal(m.pb, null); // utan P/E och ROE går det inte att avgöra vilken valuta P/B är räknat i
   // Tesco rapporterar i pund men kursen är i pence: P/B 300 är 3,0. Övriga tal stämmer.
   const tesco = tradingMultiples({ finCurrency: 'GBP', mcap: 34549, fcf: 2131, ev: 44693, evEbitda: 9.722, ps: 0.46, pb: 300.2 }, PENCE, {});
   near(tesco.pb, 3.0, 0.01, 'Tescos P/B');
