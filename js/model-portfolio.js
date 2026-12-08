@@ -13,23 +13,14 @@
 let currentModelView = null;
 const modelFunds = () => aiFunds.filter(isModelFund);
 
-// Avgifter per affär som i Avanzas courtageklass Mini: 0,25 % courtage, minst 1 kr, plus 0,25 %
-// valutaväxling när aktien inte handlas i kronor. Byt här om en annan klass ska gälla. Fonder
-// (Yahoos fondtickers börjar på 0P) köps i andelar och utan courtage.
-const MODEL_FEES = { courtage: 0.0025, courtageMin: 1, fx: 0.0025 };
-const MODEL_FEES_TEXT = 'Köp sker i hela aktier. Courtage (0,25 %, minst 1 kr) och valutaväxling (0,25 % för utländska aktier) dras från kassan.';
+// Avgifterna räknas som hos Avanza (shared/fees.js): den courtageklass som är billigast för beloppet, och
+// valutaväxling när aktien inte handlas i kronor. Fonder (Yahoos fondtickers börjar på 0P) köps i andelar och utan
+// avgift. rate = kronor per enhet av handelsvalutan, eftersom lägsta courtaget är satt i den.
+const MODEL_FEES_TEXT = 'Köp sker i hela aktier. Courtage i Avanzas billigaste klass för beloppet, och 0,25 % valutaväxling för utländska aktier, dras från kassan.';
 const isFundTicker = ticker => /^0P/i.test(ticker);
-const modelFxPct = ccy => ccy === 'SEK' ? 0 : MODEL_FEES.fx;
-function modelFee(ticker, valueSek, ccy) {
-  if(isFundTicker(ticker)) return 0;
-  return +(Math.max(valueSek * MODEL_FEES.courtage, MODEL_FEES.courtageMin) + valueSek * modelFxPct(ccy)).toFixed(2);
-}
+const modelFee = (ticker, valueSek, ccy, rate) => isFundTicker(ticker) ? 0 : +tradeFee(valueSek, ccy, rate).toFixed(2);
 // Antal för högst amountSek, avgiften inräknad: hela aktier, eller andelar för fonder.
-function modelSharesFor(ticker, amountSek, unitSek, ccy) {
-  if(isFundTicker(ticker)) return amountSek / unitSek;
-  const most = Math.min(amountSek / (1 + MODEL_FEES.courtage + modelFxPct(ccy)), (amountSek - MODEL_FEES.courtageMin) / (1 + modelFxPct(ccy)));
-  return Math.max(0, Math.floor(most / unitSek));
-}
+const modelSharesFor = (ticker, amountSek, unitSek, ccy, rate) => isFundTicker(ticker) ? amountSek / unitSek : Math.floor(valueAfterFee(amountSek, ccy, rate) / unitSek);
 
 function openModel(id) { currentModelView = id; renderModelPortfolios(); }
 function backToModelList() { currentModelView = null; renderModelPortfolios(); }
@@ -103,9 +94,9 @@ async function modelBuy(f, ticker, name, amountSek) {
   const rate = (await getFxRates([ccy]))[ccy.toUpperCase()];
   if(rate == null) throw new Error(`Saknar valutakurs för ${ccy}.`);
   const unit = price * rate; // kr per aktie
-  const shares = modelSharesFor(ticker, amountSek, unit, ccy);
-  if(!shares) throw new Error(`${fmtSekNum(amountSek, 0)} kr räcker inte till en aktie – en kostar ${fmtSekNum(Math.ceil(unit + modelFee(ticker, unit, ccy)), 0)} kr med avgift.`);
-  const cost = shares * unit, fee = modelFee(ticker, cost, ccy);
+  const shares = modelSharesFor(ticker, amountSek, unit, ccy, rate);
+  if(!shares) throw new Error(`${fmtSekNum(amountSek, 0)} kr räcker inte till en aktie – en kostar ${fmtSekNum(Math.ceil(unit + modelFee(ticker, unit, ccy, rate)), 0)} kr med avgift.`);
+  const cost = shares * unit, fee = modelFee(ticker, cost, ccy, rate);
   const ex = f.holdings.find(h => h.ticker === ticker);
   if(ex) {
     const tot = ex.shares + shares;
@@ -132,7 +123,7 @@ async function modelSell(fid, ticker) {
     const pc = normPriceCurrency(d.currency), price = d.price / pc.div;
     const rate = (await getFxRates([pc.ccy || h.currency]))[(pc.ccy || h.currency || 'SEK').toUpperCase()];
     if(rate == null) throw new Error('Saknar valutakurs.');
-    const value = price * h.shares * rate, fee = modelFee(ticker, value, (pc.ccy || h.currency || 'SEK').toUpperCase());
+    const value = price * h.shares * rate, fee = modelFee(ticker, value, (pc.ccy || h.currency || 'SEK').toUpperCase(), rate);
     f.holdings = f.holdings.filter(x => x.ticker !== ticker);
     f.cashSek = +((f.cashSek || 0) + value - fee).toFixed(2);
     modelLog(f, `Sålt ${h.name || ticker} (${ticker}): ${modelShares(h.shares)} st à ${fmtSekNum(price, 2)} ${pc.ccy} ≈ ${fmtSekNum(value, 0)} kr, avgift ${fmtSekNum(fee, 0)} kr (${fmtSekPct((price - h.buyPrice) / h.buyPrice * 100)} mot inköp).`);

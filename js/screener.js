@@ -432,10 +432,13 @@ function analyzeSelected() {
 // Modell + tankenivå väljs på AI-kostnader → Modeller per analys (aiPick('app-screener')).
 // Tak för bruttolistan (~140 tokens och ett nyckeltalsanrop per bolag). Proxyn ger max 50 per sida.
 const SCR_TRIAGE_GROSS = 150;
-const triageSystemPrompt = targetCount => `Du är en obarmhärtig aktieanalytiker och 'stock picker' på en institutionell fond.
+// client = clientFrame (shared/profile.js).
+const triageSystemPrompt = (targetCount, client) => `Du är en obarmhärtig aktieanalytiker och 'stock picker' som arbetar för en svensk privatperson.
 Din uppgift är att sålla marknadens brus. Du kommer att ta emot en JSON-lista med
 aktier ur plattformens aktiescreener, samt vår CIO:s aktuella makro- och
 sektorallokering.
+
+${client}
 
 UPPGIFT:
 1. Analysera bruttolistan strikt utifrån CIO:ns makrovy. Om CIO:n förespråkar defensiva
@@ -553,8 +556,9 @@ function triageData(q, f) {
 }
 
 // Användarmeddelandet: hur listan togs fram, hur fälten ska läsas och själva underlaget.
-function triageUserMessage({ filters, origin, gross, total, missing, cio, portfolio }) {
+function triageUserMessage({ filters, origin, gross, total, missing, cio, portfolio, profile }) {
   const today = new Date().toLocaleDateString('sv-SE', { year:'numeric', month:'long', day:'numeric' });
+  const few = portfolio && profile && portfolio.direct_companies < profile.min_companies;
   const n = filters.num, byNumbers = n.maxPe != null || n.maxEvEbitda != null || n.minRoe != null || n.posFcf;
   return `Dagens datum: ${today}.
 
@@ -569,8 +573,9 @@ Om underlaget:
 - EV/EBITDA, kassaflöde och nettoskuld gäller inte banker och försäkringsbolag (industry börjar med Banks eller Insurance, utom Insurance Brokers), så de fälten är null där. Bedöm dem på price_to_book mot ROE, på P/E och på utdelning. Var försiktig med samma mått för andra långivare och för investmentbolag.
 - next_report är nästa rapportdatum. Ligger det inom två veckor: nämn det i motiveringen, eftersom rapporten kan ändra bilden.
 - previous_deep_analysis är vår senaste djupanalys av bolaget (KÖP, AVVAKTA eller SÄLJ) och dess datum. Väljer du ett bolag som fick AVVAKTA eller SÄLJ ska motiveringen säga varför det ändå platsar.
-- cio_directive är slutsatserna ur CIO-analysen som ska följas, och age_days hur gammal den är. Är den null finns ingen – välj då utifrån nyckeltalen.${cioHeldText(cio, 'Låt det inte ensamt avgöra ett val, och skriv i motiveringen när valet vilar på ett nytt råd.')}${portfolio ? `
-- portfolio är klientens portfölj i procent, med fondernas innehåll inräknat. Välj bolag som tillför något den saknar, och undvik att öka en sektor som redan väger tungt utan stöd i CIO-direktivet.${portfolio.needs ? ` portfolio.needs är vad portföljgenomlysningen ${portfolio.needs.from_review} sa att den behöver. Säg i motiveringen vilket behov bolaget fyller.` : ''}
+- cio_directive är slutsatserna ur CIO-analysen som ska följas, och age_days hur gammal den är. Är den null finns ingen – välj då utifrån nyckeltalen.${cioHeldText(cio, 'Låt det inte ensamt avgöra ett val, och skriv i motiveringen när valet vilar på ett nytt råd.')}${profile ? `
+- Klienten ska kunna äga bolaget hela sin horisont. Välj inte ett bolag vars medvind bara gäller de närmaste månaderna.` : ''}${portfolio ? `
+- portfolio är klientens portfölj i procent, med fondernas innehåll inräknat.${portfolio.allocation_targets ? ' allocation_targets visar var varje del ligger (now_pct) och var den ska ligga enligt klientens profil (target_pct).' : ''}${few ? ` Klienten äger bara ${portfolio.direct_companies} bolag direkt, så ett nytt bolag är bättre än mer av ett som redan ägs.` : ''} Välj bolag som tillför något den saknar, och undvik att öka en sektor som redan väger tungt utan stöd i CIO-direktivet.${portfolio.needs ? ` portfolio.needs är vad portföljgenomlysningen ${portfolio.needs.from_review} sa att den behöver. Säg i motiveringen vilket behov bolaget fyller.` : ''}
 - owned på ett bolag i gross_list är hur många procent av portföljen det redan är, direkt och via fonder. Välj inte ett bolag som ägs direkt utan att säga det och varför mer är rätt.` : ''}
 - null betyder att datan saknas. Hitta inte på siffror.
 
@@ -771,7 +776,7 @@ async function runTriage() {
   let grossRes, pf;
   const reviewTitle = screenerReviewTitle();
   try {
-    [grossRes, pf] = await Promise.all([triageGrossList((n, total) => status(`Hämtar ROE, EV/EBITDA och FCF för ${n} bolag${total > n ? ` (de ${n} största av ≈${total} som matchar – taket är ${SCR_TRIAGE_GROSS})` : ''}…`), filters), aiPortfolio(reviewTitle)]);
+    [grossRes, pf] = await Promise.all([triageGrossList((n, total) => status(`Hämtar ROE, EV/EBITDA och FCF för ${n} bolag${total > n ? ` (de ${n} största av ≈${total} som matchar – taket är ${SCR_TRIAGE_GROSS})` : ''}…`), filters), aiPortfolio(reviewTitle, cio)]);
   } catch(e) { return fail('Kunde inte hämta bruttolistan: ' + escHtml(e.message)); }
   const { list: gross, total, missing = 0 } = grossRes;
   if(!gross.length) return fail('Inga bolag matchar filtren – vidga urvalet och försök igen.');
@@ -783,9 +788,9 @@ async function runTriage() {
   const target = Math.min(targetCount, gross.length);
   status(`AI:n vaskar fram högst ${target} av ${gross.length} bolag${total > gross.length ? ` (de största av ≈${total} som matchar)` : ''} ${cio ? 'mot CIO-direktivet' : '(ingen CIO-analys hittades – kör den på Översikt för ett skarpare urval)'}${pf ? ` och ${escHtml(pf.brief.name)}` : ''} – modellen tänker innan den svarar… ${missingText}`);
 
-  const pick = await aiPick('app-screener');
-  const body = { ...pick.request(AI_LONG_OUTPUT), system: triageSystemPrompt(target),
-    messages: [{ role: 'user', content: triageUserMessage({ filters, origin, gross, total, missing, cio, portfolio: pf && pf.brief }) }] };
+  const pick = await aiPick('app-screener'), client = clientOf(pf && pf.fund);
+  const body = { ...pick.request(AI_LONG_OUTPUT), system: triageSystemPrompt(target, clientFrame(client)),
+    messages: [{ role: 'user', content: triageUserMessage({ filters, origin, gross, total, missing, cio, portfolio: pf && pf.brief, profile: client === 'test' ? null : client }) }] };
   const result = await callClaudeStream(body);
   const costMeta = logAiRun('screener_triage', pick.model, result.usage); // även ett oläsbart svar har kostat
   const paid = costMeta ? `<div style="margin-top:6px;font-family:var(--mono);font-size:11px">${escHtml(costMeta)}</div>` : '';
@@ -811,7 +816,7 @@ async function runTriage() {
   const title = `AI-triage: ${picks.length} av ${gross.length} bolag (${filterText})`;
   saveAnalysis({ ts: Date.now(), title, model: pick.model, cost: costMeta, answer: [
     `### AI-triage: ${picks.length} av ${gross.length} bolag\nFilter: ${filterText} · ${cio ? `CIO-direktiv: ${cio.source} (${cio.date})` : 'utan CIO-direktiv'}`,
-    [...notes, origin && `Filtren kom från ${origin}.`, pf ? `Portföljen vägdes in: ${pf.label}.` : 'Ingen portfölj vägdes in.'].filter(Boolean).join('\n'),
+    [...notes, origin && `Filtren kom från ${origin}.`, pf ? `Portföljen vägdes in: ${pf.label}.` : 'Ingen portfölj vägdes in.', client !== 'test' && (client ? `Följde ${profileBasis()}.` : 'Ingen investerarprofil var ifylld.')].filter(Boolean).join('\n'),
     picks.map((p, i) => `${i + 1}. **${p.name || p.data.name} (${p.ticker})**, ${p.sector || p.data.sector || '–'} – ${oneLine(p.justification)}`).join('\n'),
     `<gross_list>${JSON.stringify(gross.map(g => g.ticker))}</gross_list>` // allt AI:n valde bland – till uppföljningen
   ].filter(Boolean).join('\n\n') });

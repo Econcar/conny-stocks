@@ -267,6 +267,21 @@ th.sortable:hover { color: var(--text); }
 .cio-pick:empty, .pf-use:empty { display: none; }
 .cio-pick select { width: auto; padding: 4px 8px; margin: 0 2px; }
 .pf-use { margin-top: -8px; }
+/* Investerarprofilen i Min portfölj: kortet och formuläret */
+.profile-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 14px; }
+.profile-head .muted { font-size: 12px; }
+.profile-head button { margin-left: auto; padding: 5px 14px; }
+.profile-text { font-size: 13px; line-height: 1.7; color: var(--text2); margin-top: 6px; }
+#pf-profile details { font-size: 12.5px; line-height: 1.7; color: var(--text2); margin-top: 8px; }
+#pf-profile summary { cursor: pointer; color: var(--accent); font-size: 12px; user-select: none; }
+#pf-profile details > div { margin-top: 6px; padding: 10px 14px; background: var(--surface2); border-radius: 8px; }
+.profile-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 16px 24px; margin: 16px 0 12px; font-size: 13px; color: var(--text2); }
+.profile-form .wide { grid-column: 1 / -1; }
+.profile-form b { color: var(--text); font-weight: 600; }
+.profile-form b + div { margin: 6px 0 4px; }
+.profile-form .wide span { white-space: nowrap; margin-right: 14px; }
+.profile-form input.filter-input { width: 78px; font-size: 13px; }
+.profile-form select.filter-input { width: 100%; font-size: 13px; }
 /* Genomlysningens filteruppsättningar, en rad och en knapp per uppsättning */
 .scr-set { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 8px 0; }
 .scr-set:not(:last-child) { border-bottom: 1px solid var(--border); }

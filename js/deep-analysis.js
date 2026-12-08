@@ -9,9 +9,12 @@
 // nyhetsflöde) och strömmar en investeringspromemoria från Claude direkt under
 // grafen. Resultatet sparas i Sparade analyser och loggas i AI-kostnader.
 // Modell + tankenivå väljs på AI-kostnader → Modeller per analys (aiPick('app-deep')).
-const DEEP_SYSTEM_PROMPT = `Du är en ledande global makrostrateg och chefsanalytiker på en fundamental hedgefond. 
-Du genomlyser bolag genom att koppla samman geopolitik, makroregimer och kapitalflöden 
+// client = clientFrame (shared/profile.js).
+const deepSystemPrompt = client => `Du är en ledande global makrostrateg och chefsanalytiker som arbetar för en svensk privatperson.
+Du genomlyser bolag genom att koppla samman geopolitik, makroregimer och kapitalflöden
 med bolagets underliggande intjäningsförmåga och kassaflöden.
+
+${client}
 
 REGEL 1: DU SKALL ALLTID GE SVARET FÖRST OCH SEDAN ANALYSEN.
 Börja direkt i första sektionen med din entydiga slutsats, rekommendation och prislapp.
@@ -207,7 +210,7 @@ async function deepDecisionContext(ticker, company, cio) {
   const day = ts => new Date(ts).toLocaleDateString('sv-SE'), has = t => t && t.picks.findIndex(p => String(p.ticker).toUpperCase() === ticker.toUpperCase());
   const now = triageState && has(triageState) >= 0 ? { ...triageState, ts: triageState.restored || Date.now() } : null, saved = now || await lastSavedTriage();
   const i = saved && daysAgo(saved.ts) <= 30 ? has(saved) : -1;
-  const [pf] = await Promise.all([aiPortfolio(now && now.reviewTitle), loadDecisions()]);
+  const [pf] = await Promise.all([aiPortfolio(now && now.reviewTitle, cio), loadDecisions()]);
   const out = { cio_directive: cio || null, portfolio: null, triage: i >= 0 ? { date: day(saved.ts), rank: i + 1, of_candidates: saved.grossCount, reason: saved.picks[i].justification } : null };
   if(pf) {
     const own = ownedShare(pf.content, company.full_name, company.name), sector = sectorName(company.sector, company.industry);
@@ -217,7 +220,7 @@ async function deepDecisionContext(ticker, company, cio) {
   }
   const v = latestDeepVerdict(ticker);
   out.previous_deep_analysis = v ? { date: day(v.created_at), action: v.action, price_then: v.price, reason: v.note || null } : null;
-  return { out, label: pf ? pf.label : null };
+  return { out, label: pf ? pf.label : null, client: clientOf(pf && pf.fund) };
 }
 
 // Context Aggregator: ett strukturerat JSON-underlag inför anropet.
@@ -304,7 +307,7 @@ async function buildDeepAnalysisContext(ticker, name) {
   };
 }
 
-function deepUserMessage(ctx) {
+function deepUserMessage(ctx, client) {
   const today = new Date().toLocaleDateString('sv-SE', { year:'numeric', month:'long', day:'numeric' });
   return `Dagens datum: ${today}. Genomlys ${ctx.company.name} (${ctx.company.ticker}) utifrån underlaget nedan, sammanställt automatiskt ur plattformens datakällor (Yahoo Finance, Fed/Riksbanken/ECB, SCB, FRED, riskbarometern, megatrendanalyser och nyhetsflödet).
 
@@ -313,9 +316,11 @@ Om underlaget:
 - Skiljer sig valutorna åt är EV, EV/EBITDA, P/S, P/B, forward P/E och FCF-yield redan omräknade av plattformen där det behövs; currency_note visar kursen eller varför ett tal saknas. Räkna inte om dem själv.
 - historical_annual är bolagets räkenskapsår, 4–5 år bakåt (mer historik finns inte). Multiplarna där är beräknade på kursen vid respektive bokslut och är underlaget för 4–5-årssnitten.
 - risk_regime-serierna visar värde, förändring 1 och 3 månader samt läge mot 50-dagarssnitt. HYG är en high yield-kreditfond: fallande HYG = vidgade kreditspreadar.
-- Sektorkollegor ingår inte i underlaget.${ctx.cio_directive ? `
+- Sektorkollegor ingår inte i underlaget.
+- ${client && client !== 'test' ? 'Rekommendationen i avsnitt 1 ska gälla på klientens horisont. Marknadsläget de närmaste månaderna hör hemma i avsnitt 7. Det får påverka ingångsnivån, men inte ensamt avgöra om aktien är Köp, Avvakta eller Sälj.'
+    : 'Skriv i avsnitt 1 vilken horisont rekommendationen gäller.'}${ctx.cio_directive ? `
 - cio_directive är plattformens gällande makrosyn (allocation = råden i fast form, age_days = hur gammal den är). Tillämpa den på bolaget i avsnitt 2 och 7 i stället för att härleda en egen regim. Säger siffrorna i macro eller risk_regime tydligt emot den skriver du det i en mening, men håll fast vid direktivet.${cioHeldText(ctx.cio_directive, 'Låt det inte ensamt bära tesen.')}` : ''}${ctx.portfolio ? `
-- portfolio är klientens portfölj i procent, med fondernas innehåll inräknat. this_company är vad som redan ägs av bolaget, direkt och via fonder (null = inget). Rekommendationen i avsnitt 1 gäller aktien i sig. Skriv sedan i avsnitt 7 vad den betyder för just den här portföljen: vad ett köp gör med vikten i sektorn (company_sector), om det fyller ett behov i needs, och om bolaget redan ägs, om innehavet ska ökas, behållas eller minskas. Ange inga belopp.` : ''}${ctx.triage ? `
+- portfolio är klientens portfölj i procent, med fondernas innehåll inräknat. this_company är vad som redan ägs av bolaget, direkt och via fonder (null = inget). Rekommendationen i avsnitt 1 gäller aktien i sig. Skriv sedan i avsnitt 7 vad den betyder för just den här portföljen: ${ctx.portfolio.allocation_targets ? 'om aktiedelen har plats för ett köp (allocation_targets: now_pct är läget och target_pct målet enligt klientens profil), ' : ''}vad ett köp gör med vikten i sektorn (company_sector), om det fyller ett behov i needs, och om bolaget redan ägs, om innehavet ska ökas, behållas eller minskas. Ange inga belopp.` : ''}${ctx.triage ? `
 - triage är varför AI-triagen valde ut bolaget. Pröva skälen mot siffrorna i stället för att utgå från dem.` : ''}${ctx.previous_deep_analysis ? `
 - previous_deep_analysis är vårt förra utlåtande och kursen då. Säg i avsnitt 1 om du ändrar det, och vad som har hänt sedan dess.` : ''}
 - null eller saknade fält betyder att datan inte gick att hämta. Hitta inte på siffror för dem, säg att de saknas.
@@ -462,12 +467,12 @@ async function runDeepAnalysis() {
     if(live()) out.innerHTML = `<div class="info-msg">${CIO_AGE_STOP}</div>`;
     return doneBtn('✦ Kör Institutionell Djupanalys');
   }
-  let ctx, basis;
+  let ctx, basis, client;
   try {
     ctx = await buildDeepAnalysisContext(ticker, name);
     const d = await deepDecisionContext(ticker, ctx.company, cio);
-    Object.assign(ctx, d.out);
-    basis = [cio ? `${cio.source} (${cio.date})` : 'ingen CIO-analys', d.label || 'ingen portfölj', d.out.triage && `AI-triagen ${d.out.triage.date}`].filter(Boolean).join(', ');
+    Object.assign(ctx, d.out); client = d.client;
+    basis = [cio ? `${cio.source} (${cio.date})` : 'ingen CIO-analys', d.label || 'ingen portfölj', client !== 'test' && profileBasis(), d.out.triage && `AI-triagen ${d.out.triage.date}`].filter(Boolean).join(', ');
   } catch(e) {
     if(live()) out.innerHTML = `<div class="error-msg">Kunde inte samla underlaget: ${escHtml(e.message)}</div>`;
     return doneBtn('✦ Kör Institutionell Djupanalys');
@@ -475,7 +480,7 @@ async function runDeepAnalysis() {
   status('Analytikern går igenom underlaget – modellen tänker innan den skriver, det kan ta en minut…');
 
   const pick = await aiPick('app-deep');
-  const body = { ...pick.request(AI_LONG_OUTPUT), system: DEEP_SYSTEM_PROMPT, messages: [{ role: 'user', content: deepUserMessage(ctx) }] };
+  const body = { ...pick.request(AI_LONG_OUTPUT), system: deepSystemPrompt(clientFrame(client)), messages: [{ role: 'user', content: deepUserMessage(ctx, client) }] };
   const result = await streamMemo('app-deep', body, { getOut: () => out, live });
   if(result.error) return doneBtn('↻ Försök igen');
   const { text, cost: costMeta } = result;

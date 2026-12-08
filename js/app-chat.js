@@ -85,6 +85,7 @@ async function chatBuildContext(force) {
     my_portfolio: pfEnriched.length ? pmPortfolioStructure()
       : { name: 'Min portfölj (Avanza)', note: 'ej prissatt – öppna Min portfölj för aktuella värden', cash_sek: portfolioCash,
           holdings: portfolio.map(h => ({ ticker: h.ticker, name: h.name || h.ticker, shares: h.qty, gav: h.gav })) },
+    my_investor_profile: investorProfile() ? { summary: profileSummary(investorProfile()), goal: investorProfile().goal || null } : null,
     ai_funds_and_model_portfolios: aiFunds.map(f => {
       const nav = (f.navHistory || []).slice(-1)[0];
       return { type: isModelFund(f) ? 'Modellportfölj' : 'AI-fond', name: f.name, started: chatDay(f.createdAt),
@@ -111,7 +112,7 @@ function chatSystemPrompt(ctx) {
   return `Du är assistenten i conny-stocks, en privat plattform för aktieanalys. Användaren är en svensk privatinvesterare som räknar i SEK.
 Dagens datum: ${today}.
 
-Svara på svenska och i första hand utifrån <underlag> nedan – plattformens egen information: CIO-analysen (taktisk allokering), riskbarometern, megatrender, nyhetssignaler från de senaste 7 dagarna, användarens portfölj, AI-fonder och modellportföljer, AI:ns beslutslogg (rekommendationer med kursen då), bevakningslistan, kommande rapportdatum, sparade analyser och AI-kostnader.
+Svara på svenska och i första hand utifrån <underlag> nedan – plattformens egen information: CIO-analysen (taktisk allokering), riskbarometern, megatrender, nyhetssignaler från de senaste 7 dagarna, användarens portfölj och investerarprofil (horisont, normalläge och risk), AI-fonder och modellportföljer, AI:ns beslutslogg (rekommendationer med kursen då), bevakningslistan, kommande rapportdatum, sparade analyser och AI-kostnader.
 - Säg varifrån svaret kommer, t.ex. "enligt CIO-analysen från 28 okt" eller "nyhetssignal 29 okt".
 - Finns svaret inte i underlaget: säg det tydligt och svara bara på allmän nivå. Hitta aldrig på siffror, kurser eller datum.
 - null eller saknade fält betyder att informationen inte gick att hämta.

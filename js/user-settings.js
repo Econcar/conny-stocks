@@ -1,4 +1,4 @@
-// conny-stocks · Inställningar som följer med mellan enheter: kassa och importdatum för portföljen,
+// conny-stocks · Inställningar som följer med mellan enheter: kassa och importdatum för portföljen, investerarprofilen,
 // vilken CIO-analys nästa steg ska följa och om portföljen ska vägas in.
 // Laddas av index.html som vanligt <script> i fast ordning – alla filer delar globalt
 // scope. Kod som körs direkt vid laddning får bara använda det som redan definierats

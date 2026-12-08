@@ -9,6 +9,34 @@ Nyast först. Poster som ångrats stryks inte — de får en rad om vad som ersa
 
 ---
 
+### 2026-12-08 · Investerarprofil, och rollerna arbetar för en privatperson i stället för en fond
+
+**Rollerna:** genomlysningen, triagen och djupanalysen var skrivna åt en "absolutavkastande fond", en
+"institutionell fond" och en "hedgefond", alla utan mandat. Varje körning hittade därför på sin egen horisont,
+sitt eget kassamål och hur små affärer som var värda att göra. Nu arbetar de för en svensk privatperson, med
+samma klient på samma plats i systemprompten som i CIO-analysen (`clientFrame` i `shared/profile.js`). Rubriker,
+ton och regler är oförändrade. Principen från 2026-10-03 gäller i övrigt. Den bröts för att ett tillägg i
+användarmeddelandet hade gett modellen två uppdragsgivare som säger emot varandra.
+
+**Profilen är privat och CIO-analysen publik** (`cio_analysis` går att läsa utan inloggning). Motorn får därför
+aldrig se profilen, och CIO-analysen fortsätter att ge råd i ord. Appen räknar om orden till procent
+(`profileTargets`): normalläget flyttas åt det håll analysen råder, inom det spann profilen tillåter. Det ersätter
+planen på ett kassaintervall i CIO-analysens block. **Kostnad:** var inom spannet portföljen ska ligga avgör
+modellen fortfarande själv.
+
+**Räntor och kassa har ett gemensamt mål.** En kort räntefond och pengar på kontot gör samma jobb. Med skilda mål
+hade en flytt mellan dem sett ut som en avvikelse.
+
+**Belopp** (minsta affär, sparande och målen i kronor) går bara till genomlysningen, som föreslår affärer. Triagen
+och djupanalysen får horisont, risk och procent. AI-fonder och modellportföljer har egna mandat och får ingen
+profil.
+
+**Avgifterna** räknas i den courtageklass som är billigast för beloppet (`shared/fees.js`), eftersom klassen går
+att byta när som helst. **Kostnad:** priserna står i koden, för Avanzas prislista går inte att läsa som data. De
+måste kontrolleras för hand när listan ändras.
+
+---
+
 ### 2026-12-08 · Fonder räknas efter sitt innehåll, och portföljen följer med till triagen och djupanalysen
 
 **Innehållet:** varje innehav delas upp i tillgångsslag, sektorer, valutor och bolag (`shared/holdings.js`).
@@ -54,7 +82,8 @@ veta att ett råd som gällt i färre än tre är nytt och inte ensamt ska motiv
 **Kostnad:** räkningen börjar först när det finns fem analyser med block.
 
 **Kassan anges aldrig i procent** förrän det finns en investerarprofil. Modellen uppfann annars en egen
-normalportfölj att räkna mot, olika från dag till dag.
+normalportfölj att räkna mot, olika från dag till dag. *(Profilen finns sedan samma dag, men analysen är publik.
+Procenten räknas därför i appen, se posten om investerarprofilen.)*
 
 **Rubrikerna:** en nyhet är marknadsbred om den inte gäller något bolag, gäller minst tre eller har ett
 marknadsinstrument som ticker. Bara "utan bolag" hade sorterat bort Bank of Japans räntehöjning, som var

@@ -541,6 +541,7 @@ async function pricePortfolio(history){
 async function renderPortfolio(){
   const view = document.getElementById('pf-view');
   if(!view) return;
+  renderProfile();
   await syncPortfolio();
   if(!portfolio.length){ view.innerHTML = '<div class="info-msg">Ingen portfölj sparad än. Klistra in dina innehav från Avanza ovan och tryck Tolka → Spara.</div>'; return; }
   view.innerHTML = '<div class="info-msg">Hämtar kurser…</div>';
@@ -782,14 +783,17 @@ async function renderPortfolioAnalyses(){
 // Modell + tankenivå väljs på AI-kostnader → Modeller per analys (aiPick('app-portfolio')).
 const PM_TITLE_PORTFOLIO = 'Portföljgenomlysning · Min portfölj';
 const PF_ANALYSIS_TITLES = ['Portföljanalys', PM_TITLE_PORTFOLIO]; // visas även i portföljvyn
-const PM_SYSTEM_PROMPT = `Du är Lead Portfolio Manager för en global, absolutavkastande fond. Din uppgift är att
-skydda kapitalet i nedgång och maximera riskjusterad avkastning i uppgång. Du är helt
+// client = clientFrame (shared/profile.js).
+const pmSystemPrompt = client => `Du är Lead Portfolio Manager för en svensk privatperson. Din uppgift är att få portföljen
+att växa över klientens horisont, inom den risk som investerarprofilen anger. Du är helt
 befriad från emotionell anknytning till enskilda aktier; om ett bolag inte passar i
 den aktuella makroregimen ska det säljas, oavsett historisk avkastning.
 
+${client}
+
 TEKNISKA REGLER:
-Du har tillgång till en inskickad portföljstruktur, aktuell riskbarometer och fondens
-senaste makro-direktiv (CIO-analysen).
+Du har tillgång till en inskickad portföljstruktur, aktuell riskbarometer och det
+senaste makro-direktivet (CIO-analysen).
 
 REGEL 1: DU SKALL ALLTID GE SVARET FÖRST OCH SEDAN ANALYSEN.
 Börja alltid med skarpa, exekverbara handelsbeslut (Köp/Sälj/Öka/Minska).
@@ -1014,7 +1018,7 @@ function pmStructure(holdings, cashSek, checks = {}) {
   return {
     ...(Object.values(doubts).some(l => l.length) ? { data_quality: Object.fromEntries(Object.entries(doubts).filter(([, l]) => l.length)) } : {}),
     total_value_sek: Math.round(total), securities_value_sek: Math.round(secSek),
-    cash_sek: Math.round(cashSek || 0), cash_pct: pct(cashSek || 0),
+    cash_sek: Math.round(cashSek || 0), cash_pct: pct(cashSek || 0), direct_companies: directCompanies(holdings),
     ...(c ? { asset_class_weights_pct: c.classes, sector_weights_pct: c.sectors, currency_exposure_pct: c.currencies, largest_companies: largestCompanies(c) } : {}),
     holdings: holdings.map(({ content, isin, long_name, ...h }) => ({ ...h, ...about(content), weight_pct: h.value_sek != null ? pct(h.value_sek) : null,
       value_sek: h.value_sek != null ? Math.round(h.value_sek) : null }))
@@ -1038,6 +1042,17 @@ function pmPortfolioStructure() {
   return { name: 'Min portfölj (Avanza)', imported_at: day(meta.imported_at), cash_updated_at: day(meta.cash_at),
     ...pmStructure(pmHoldings(), portfolioCash, meta.checks || {}),
     total_return_vs_cost_pct: cost > 0 ? pmR(pl / cost * 100) : null };
+}
+
+// Profilens mål mot portföljen. Bara genomlysningen får dem i kronor: move_sek är det minsta som behöver köpas (+)
+// eller säljas (−) för att komma inom målet. Innehav och skillnader under minsta affären märks som för små.
+function pmTargets(portfolio, cio) {
+  const p = investorProfile(), min = (p && p.min_trade_sek) || 0, targets = profileTargets(p, holdingsContent(pmHoldings(), portfolioCash), cio && cio.allocation);
+  for(const h of portfolio.holdings) if(h.value_sek != null && h.value_sek < min) h.too_small_to_trade = true;
+  return targets && targets.map(({ gap_pp, ...t }) => {
+    const sek = gap_pp / 100 * portfolio.total_value_sek;
+    return t.target_pct ? { ...t, move_sek: Math.abs(sek) < min ? 0 : Math.round(sek / 100) * 100 } : t;
+  });
 }
 
 // AI-fond eller modellportfölj: prissätter innehaven nu. De saknar ISIN, så innehållet klassas ur Yahoos uppgifter.
@@ -1069,20 +1084,23 @@ async function pmFundStructure(f) {
 }
 
 function pmUserMessage(ctx) {
-  const today = new Date().toLocaleDateString('sv-SE', { year:'numeric', month:'long', day:'numeric' });
-  return `Dagens datum: ${today}. Genomlys portföljen nedan mot fondens senaste makro-direktiv och riskbarometern.
+  const today = new Date().toLocaleDateString('sv-SE', { year:'numeric', month:'long', day:'numeric' }), targets = ctx.allocation_targets;
+  return `Dagens datum: ${today}. Genomlys portföljen nedan mot det senaste makro-direktivet och riskbarometern.
 
 Om underlaget:
 - Alla belopp är i SEK, redan omräknade av plattformen. weight_pct är andel av portföljens totala värde inklusive kassa.
 - asset_class_weights_pct, sector_weights_pct och currency_exposure_pct är också procent av allt, med fondernas innehåll inräknat: en global indexfond är aktier i flera sektorer och mest dollar. Tillgångsslagen heter som råden i cio_directive.allocation. Ställ dem mot varandra i avsnitt 2. Försvar och Halvledare syns bara för direktägda bolag, eftersom fonderna redovisar dem under Industri och Teknik. Valutan "okänd" är börshandlade fonder, vars länder plattformen inte har.
 - Korta räntor är korta räntefonder och likviditetsfonder. Räkna dem som likviditet tillsammans med kassan när du bedömer målnivån för kassan.
-- largest_companies är de bolag portföljen äger mest av, direkt och via fondernas största innehav. Använd det i avsnitt 3.
+- largest_companies är de bolag portföljen äger mest av, direkt och via fondernas största innehav. Använd det i avsnitt 3. direct_companies är hur många bolag som ägs direkt.${targets ? `
+- allocation_targets har plattformen räknat ut ur klientens profil: var varje del ligger (now_pct), normalläget (normal_pct) och var den ska ligga (target_pct), vilket är ${targets[0].cio_advice ? 'normalläget flyttat åt det håll CIO-direktivet råder (cio_advice)' : 'hela spannet som profilen tillåter'}. Sätt inga egna mål utanför target_pct. Målnivån för kassan ska rymmas i Räntor och kassa. move_sek är det minsta som behöver köpas (+) eller säljas (−) för att komma inom målet, och 0 betyder att fördelningen inte kräver någon affär.
+- too_small_to_trade = innehavet är värt mindre än klientens minsta affär. Räkna upp dem du inte vill öka på en enda rad i avsnitt 1.` : ctx.portfolio.mandate ? '' : `
+- Klientens profil saknas. Skriv i avsnitt 1 vilken horisont och risk målnivån för kassan förutsätter.`}
 - return_vs_gav_pct / return_since_purchase_pct = kursutveckling mot anskaffningskursen i aktiens egen valuta (valutaeffekten ingår inte). return_1y_pct = kursutveckling senaste året.
 - cio_directive är slutsatserna ur CIO-analysen som ska följas (allokering & regim, megatrender & geopolitik, sektorallokering, systemisk risk); age_days = hur gammal den är. Är den null finns ingen CIO-analys – säg det och utgå från riskbarometern.${cioHeldText(ctx.cio_directive, 'Låt det inte ensamt motivera en affär, och skriv i motiveringen att rådet är nytt.')}
 - risk_barometer: värde, förändring 1/3/6 månader och läge mot 50-dagarssnitt.${ctx.portfolio.mandate ? '\n- mandate är fondens förvaltningsmandat (ägarens instruktioner). Håll åtgärderna inom mandatet eller motivera uttryckligen varför det bör ändras.' : ''}${'imported_at' in ctx.portfolio ? '\n- imported_at = när innehaven senast importerades från Avanza, cash_updated_at = när kassan senast angavs (null = okänt). Är något av dem okänt eller mer än en månad gammalt: säg i avsnitt 1 att antal och kassa ska stämmas av före handel.' : ''}${ctx.portfolio.data_quality ? '\n- data_quality räknar upp innehav med osäkra siffror. missing_price: kursen saknas, så innehavet ingår inte i vikterna. value_deviated_at_import: vårt värde avvek mer än 10 % från Avanzas vid importen, troligen för att tickern pekar på fel börs eller valuta. Dra inga slutsatser av de innehavens siffror och föreslå ingen affär i dem. Skriv i avsnitt 1 att de behöver kontrolleras. unclassified: det går inte att se vad innehavet innehåller, så gissa inte och föreslå ingen affär på en gissning. estimated_split: blandfonder där fördelningen mellan aktier och räntor är uppskattad.' : ''}
 - screener_capabilities beskriver vad plattformens Aktiescreener faktiskt kan. Använd i screener_config bara länder ur countries och sektorer ur sectors, stavade exakt så (texten efter sektorn säger vad den omfattar). Läs limits innan du sätter trösklar. Filter den saknar, t.ex. FCF-marginal, kan du nämna i avsnitt 5 som något att kontrollera per bolag i Aktiedetalj (Institutionell djupanalys).
 - null eller saknade fält betyder att datan inte gick att hämta. Hitta inte på siffror för dem.
-- Investeraren är en svensk privatperson som räknar i SEK (investor). När du anger målnivå för kassan: säg konkret var kassan ska ligga för en svensk sparare – t.ex. sparkonto med statlig insättningsgaranti, en kort räntefond eller statsskuldväxlar – och ungefär vilken ränta det ger i SEK utifrån Riksbankens styrränta (riksbank_policy_rate_pct). Amerikanska T-bill-räntor gäller bara den som håller USD och tar valutarisk – säg det i så fall uttryckligen.
+- När du anger målnivå för kassan: säg konkret var kassan ska ligga för en svensk sparare – t.ex. sparkonto med statlig insättningsgaranti, en kort räntefond eller statsskuldväxlar – och ungefär vilken ränta det ger i SEK utifrån Riksbankens styrränta (riksbank_policy_rate_pct). Amerikanska T-bill-räntor gäller bara den som håller USD och tar valutarisk – säg det i så fall uttryckligen.
 - Skriv alltid bolagets namn i klartext tillsammans med tickern, t.ex. "Take-Two Interactive (TTWO)" – i åtgärdslistan och i analysen.
 - Gör varje åtgärd i avsnitt 1 direkt exekverbar: ange antal aktier och ungefärligt belopp i kr, beräknat med shares och price_sek i underlaget. SÄLJ = hela innehavet (shares st). MINSKA/ÖKA från X % till Y %: antal = (X − Y) / 100 × total_value_sek ÷ price_sek, avrundat till hela aktier (skriv t.ex. "sälj 12 av 30 aktier, ≈ 18 000 kr"). Saknas shares eller price_sek, ange bara beloppet i kr.
 - Placera direkt före <screener_config> ett maskinläsbart block som inte visas för användaren: <decisions>[{"ticker": "TICKER", "action": "SÄLJ", "note": "kort motivering"}]</decisions> – en post per åtgärd i avsnitt 1 som gäller ett specifikt bolag (action är SÄLJ, MINSKA, ÖKA, KÖP eller BEHÅLL; ticker exakt som i underlaget, eller i Yahoo-format för nya bolag). Sektorförslag utan bolag tas inte med.
@@ -1126,12 +1144,10 @@ async function runPortfolioReview(kind, fundId) {
       kind === 'fund' ? pmFundStructure(fund) : pmPortfolioStructure(), pmRiskBarometer(),
       fetch('/api/rates').then(r => r.json()).catch(() => ({}))
     ]);
-    // Investeraren är svensk: kassan ska bedömas i SEK, inte mot amerikanska T-bill-räntor.
-    const investor = { country: 'Sverige', base_currency: 'SEK',
-      riksbank_policy_rate_pct: rates.riksbank ? rates.riksbank.rate : null,
-      fed_funds_effective_pct: rates.fed ? rates.fed.effr : null };
-    ctx = { as_of: new Date().toISOString().slice(0, 10), investor, portfolio, cio_directive: cio, risk_barometer: risk,
-            screener_capabilities: screenerCapabilities() };
+    const targets = fund ? null : pmTargets(portfolio, cio);
+    ctx = { as_of: new Date().toISOString().slice(0, 10),
+            interest_rates: { riksbank_policy_rate_pct: rates.riksbank ? rates.riksbank.rate : null, fed_funds_effective_pct: rates.fed ? rates.fed.effr : null },
+            ...(targets ? { allocation_targets: targets } : {}), portfolio, cio_directive: cio, risk_barometer: risk, screener_capabilities: screenerCapabilities() };
   } catch(e) {
     const out = getOut();
     if(live() && out) out.innerHTML = `<div class="error-msg" style="margin:0">Kunde inte samla underlaget: ${escHtml(e.message)}</div>`;
@@ -1142,14 +1158,14 @@ async function runPortfolioReview(kind, fundId) {
     : 'Ingen CIO-analys hittades – genomlysningen körs mot riskbarometern. Kör CIO-analysen på Översikt först för ett skarpare direktiv. Modellen tänker…');
 
   const pick = await aiPick('app-portfolio');
-  const body = { ...pick.request(AI_LONG_OUTPUT), system: PM_SYSTEM_PROMPT, messages: [{ role: 'user', content: pmUserMessage(ctx) }] };
+  const body = { ...pick.request(AI_LONG_OUTPUT), system: pmSystemPrompt(clientFrame(clientOf(fund), true)), messages: [{ role: 'user', content: pmUserMessage(ctx) }] };
   const result = await streamMemo('app-portfolio', body, { getOut, live });
   if(result.error) return setBtn(false, '↻ Försök igen');
 
   const costMeta = result.cost;
   const title = kind === 'fund' ? `Portföljgenomlysning · ${isModelFund(fund) ? 'Modellportfölj' : 'AI-fond'}: ${fund.name}` : PM_TITLE_PORTFOLIO;
   const ts = Date.now();
-  const basis = [cio ? `${cio.source} (${cio.date})` : 'ingen CIO-analys',
+  const basis = [cio ? `${cio.source} (${cio.date})` : 'ingen CIO-analys', fund ? null : profileBasis(),
     kind === 'fund' ? null : ctx.portfolio.imported_at ? 'innehav importerade ' + ctx.portfolio.imported_at : 'innehav med okänt importdatum'].filter(Boolean).join(', ');
   saveAnalysis({ ts, title, model: pick.model, answer: `_Byggde på: ${basis}._\n\n${result.text}`, cost: costMeta });
   // Åtgärderna till beslutsloggen (AI:ns träffsäkerhet). Kursen hämtas av recordDecisions,

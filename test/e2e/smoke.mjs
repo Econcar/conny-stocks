@@ -735,13 +735,107 @@ try {
     const t = r.triage;
     assert(t.owned === '10/0,0/5,0/5,–' && t.needs.text === '#### Behov\n- Sök hälsovård.' && t.needs.age_days === 2 && !t.kronor && t.names === 'Global Index 50,Räntefond Kort 20,Novo Nordisk ADR 10,Okänd produkt 10' && t.rule, 'triagens underlag: ' + JSON.stringify(t));
     assert(/Väg in Min portfölj ?4 innehav, okänt importdatum · behov ur genomlysningen 2 dagar sedan/.test(r.use), 'raden Väg in: ' + r.use);
-    assert(/Du äger redan bolaget: 10,0 % av portföljen/.test(r.cards) && /Ägs via fonder: 5,0 % av portföljen/.test(r.cards) && /^Portföljen vägdes in: Min portfölj, behov ur genomlysningen \d{4}-\d\d-\d\d\.$/.test(r.savedTriage), 'triagens kort: ' + r.cards + ' / ' + r.savedTriage);
+    assert(/Du äger redan bolaget: 10,0 % av portföljen/.test(r.cards) && /Ägs via fonder: 5,0 % av portföljen/.test(r.cards) && /^Portföljen vägdes in: Min portfölj, behov ur genomlysningen \d{4}-\d\d-\d\d\.\nIngen investerarprofil var ifylld\.$/.test(r.savedTriage), 'triagens kort: ' + r.cards + ' / ' + r.savedTriage);
     const d = r.deep;
     assert(d.own.direct_pct === 10 && d.own.held_as === 'Novo Nordisk ADR' && d.own.return_since_purchase_pct === 25 && d.sector === 'Hälsovård' && !d.holdings && d.cio === 'UNDERVIKT', 'djupanalysens underlag: ' + JSON.stringify(d));
     assert(d.triage.reason === 'Billig.' && d.triage.rank === 1 && d.prev.action === 'AVVAKTA' && d.prev.price_then === 300 && d.prev.reason === 'För dyr' && d.rules, 'djupanalysens bakgrund: ' + JSON.stringify(d));
     assert(/^_Byggde på: motorns dagliga CIO-analys \(2026-12-08\), Min portfölj, behov ur genomlysningen .*, AI-triagen \d{4}-\d\d-\d\d\._$/.test(d.saved), 'sparad djupanalys: ' + d.saved);
     assert(r.old[0] === 'fråga' && r.old[1] && r.old[2] === false && /Avbrutet, inget AI-anrop gjordes/.test(r.old[3]), 'gammal CIO-analys: ' + JSON.stringify(r.old));
     assert(r.off.join() === 'false,false,true' && r.fund.name === 'Testfonden' && r.fund.classes === '{"Aktier":48,"Långa räntor":32,"Likvider":20}' && /Väg in Testfonden ?1 innehav · ingen genomlysning/.test(r.fundUse), 'av eller annan portfölj: ' + JSON.stringify([r.off, r.fund, r.fundUse]));
+  });
+
+  await check('investerarprofilen: formuläret, målen och samma klient i genomlysningen, triagen och djupanalysen', async () => {
+    // Påhittad profil och portfölj, låtsad Yahoo och modell. Inget riktigt AI-anrop görs.
+    const r = await inPage(async () => {
+      const real = { quotes: fetchQuotesChunked, info: fetchHoldingInfo, spark: fetchSparkData, series: fetchSparkSeries, chart: renderPortfolioChart, list: portfolio, settings: userSettings, cash: portfolioCash, user: currentUser, from: sb.from, analyses: aiAnalyses, funds: aiFunds,
+        cio: latestCioDirective, claude: callClaudeStream, key: getApiKey, pick: aiPick, save: saveAnalysis, dec: recordDecisions, usage: recordAiUsage, gross: triageGrossList, deep: buildDeepAnalysisContext, period: maybeStartNewPeriod, fx: getFxRates, confirm: window.confirm,
+        ticker: currentTicker, name: currentStockName, isFund: currentIsFund, saved: lastSavedTriage };
+      const out = {}, table = {}, saved = []; let req = null, answer = '';
+      const el = sel => document.querySelector(sel), text = sel => el(sel).textContent.replace(/\s+/g, ' ').trim(), basis = () => saved[0].answer.split('\n')[0];
+      const user = () => req.messages[0].content.split('<underlag>')[0], data = () => JSON.parse(req.messages[0].content.split('<underlag>')[1].split('</underlag>')[0]);
+      const fill = v => { for(const [k, x] of Object.entries(v)) { const i = el('#pf-profile [data-p="' + k + '"]'); if(i.type === 'checkbox') i.checked = x; else i.value = x; i.dispatchEvent(new Event('input')); } };
+      const R = { regime: 'Stagflation', equities: 'UNDERVIKT', rates_short: 'ÖVERVIKT', rates_long: 'UNDERVIKT', gold: 'NEUTRAL', cash: 'ÖVERVIKT', usd_hedge: 'NEJ', overweight_sectors: ['Hälsovård'], underweight_sectors: [] };
+      const REVIEW = '### 1. Åtgärder\nText.\n<decisions>[]</decisions>\n<screener_config>{"sets":[{"name":"A","sectors":["Hälsovård"],"regions":["USA"]}]}</screener_config>';
+      try {
+        currentUser = null; userSettings = {}; pfEnriched = []; portfolioCash = 20000; aiAnalyses = []; maybeStartNewPeriod = async () => {}; window.confirm = () => true; lastSavedTriage = async () => null;
+        fetchQuotesChunked = async t => Object.fromEntries(t.map(x => [x, { price: 100, currency: 'SEK', day: 0 }])); fetchSparkSeries = async () => ({}); fetchSparkData = async () => ({}); renderPortfolioChart = async () => {}; getFxRates = async () => ({ SEK: 1 });
+        fetchHoldingInfo = async t => Object.fromEntries(t.map(x => [x, { sector: 'Industrials', industry: 'X', quoteType: 'EQUITY', langtNamn: /^STORA/.test(x) ? 'Stora Bolaget AB (publ)' : x }]));
+        const h = (name, ticker, qty) => ({ name, ticker, isin: '', qty, gav: 80, currency: 'SEK' });
+        portfolio = [h('Stora A', 'STORA-A.ST', 300), h('Stora B', 'STORA-B.ST', 300), h('Andra', 'ANDRA.ST', 180), h('Lilla', 'LILLA.ST', 20)]; // 80 000 kr i aktier och 20 000 i kassa
+        latestCioDirective = async () => ({ source: 'motorns dagliga CIO-analys', date: '2026-12-08', age_days: 0, allocation: R, conclusions: '# 1. Regim' });
+        getApiKey = () => 'sk-test'; recordAiUsage = () => {}; recordDecisions = () => {}; saveAnalysis = a => { saved.unshift(a); };
+        aiPick = async () => ({ model: 'claude-sonnet-5', effort: 'high', request: n => ({ model: 'claude-sonnet-5', max_tokens: n }) });
+        callClaudeStream = async b => { req = b; return { text: answer, usage: { input_tokens: 1000, output_tokens: 10 }, stop_reason: 'end_turn' }; };
+
+        // Utan profil: kortet säger det, och modellen får inte låtsas att den vet något.
+        showSection('portfolio'); await renderPortfolio(); await renderPortfolioContent();
+        answer = REVIEW; await runPortfolioReview('portfolio');
+        out.none = { card: text('#pf-profile'), box: text('#pf-content'), system: /inte fyllt i någon investerarprofil/.test(req.system), user: /Klientens profil saknas\. Skriv i avsnitt 1/.test(user()), targets: 'allocation_targets' in data(), basis: basis() };
+
+        // Formuläret: fel förklaras, en omritning av portföljvyn rör inte det som skrivits, och Avbryt sparar inget.
+        editProfile(); fill({ from: '3', to: '7', goal: 'En <b>resa</b>', stocks: '60', rates: '25', gold: '10', band: '12', risk: 'high', min_companies: '5', min_trade_sek: '8 000', monthly_sek: '9000' });
+        out.sum = text('#pf-profile-sum'); await renderPortfolio(); await saveProfile();
+        out.wrong = { msg: text('#pf-profile-msg'), typed: el('#pf-profile [data-p="to"]').value, stored: !!investorProfile() };
+        closeProfile(); out.cancelled = text('#pf-profile') === out.none.card;
+        currentUser = { id: 'test' }; sb.from = t => ({ upsert: v => { table[v.key] = v; return Promise.resolve({ error: null }); }, select: () => ({ order: () => Promise.resolve({ data: [] }) }) });
+        editProfile(); fill({ from: '3', to: '7', goal: 'En <b>resa</b>', stocks: '60', rates: '30', gold: '10', band: '12', risk: 'high', min_companies: '5', min_trade_sek: '8 000', monthly_sek: '9000' });
+        out.sumOk = text('#pf-profile-sum'); await saveProfile(); await renderPortfolioContent();
+        out.cloud = table.profile && table.profile.value.min_trade_sek + '/' + table.profile.user_id; currentUser = null; sb.from = real.from;
+        out.card = text('#pf-profile'); out.html = el('#pf-profile').innerHTML.includes('<b>resa'); out.box = text('#pf-content');
+        editProfile(); out.refilled = ['from', 'to', 'stocks', 'min_trade_sek', 'risk', 'act'].map(k => el('#pf-profile [data-p="' + k + '"]').value).join().replace(/\s/g, ' '); closeProfile();
+
+        // Genomlysningen: rollen, klienten med belopp, målen i kronor och innehaven som är för små.
+        await runPortfolioReview('portfolio');
+        out.review = { system: req.system, user: user(), targets: data().allocation_targets, direct: data().portfolio.direct_companies, small: data().portfolio.holdings.filter(x => x.too_small_to_trade).map(x => x.ticker).join(), basis: basis() };
+
+        // Triagen och djupanalysen: samma klient, men inga kronor.
+        triageGrossList = async () => ({ total: 1, quotes: [], list: [{ ticker: 'AZN.ST', name: 'AstraZeneca PLC' }] });
+        answer = '<triage_result>{"top_picks":[{"ticker":"AZN.ST","justification":"x"}],"note":null}</triage_result>';
+        showSection('screener'); await new Promise(r => setTimeout(r, 300)); for(let i = 0; i < 100 && screenerLoading; i++) await new Promise(r => setTimeout(r, 100));
+        await renderPortfolioUse(); out.useOk = text('#section-screener .pf-use'); await runTriage();
+        out.triage = { system: req.system, user: user(), targets: JSON.stringify(data().portfolio.allocation_targets), saved: saved[0].answer.split('\n\n')[1] };
+        buildDeepAnalysisContext = async () => ({ company: { ticker: 'AZN.ST', name: 'AstraZeneca', full_name: 'AstraZeneca PLC', sector: 'Healthcare', industry: 'Drug Manufacturers', price: 1000, currency: 'SEK' } });
+        currentTicker = 'AZN.ST'; currentStockName = 'AstraZeneca'; currentIsFund = false; answer = '### 1. Tes\nKöp.\n<decision>{"action":"KÖP"}</decision>'; await runDeepAnalysis();
+        out.deep = { system: req.system, user: user(), basis: basis() };
+
+        // En AI-fond har sitt eget mandat: profilen gäller inte, varken i genomlysningen eller i triagen efter den.
+        aiFunds = [{ id: 'f1', name: 'Testfonden', cashSek: 0, instructions: 'Bara teknik', holdings: [{ ticker: 'X.ST', name: 'X', shares: 10, buyPrice: 90, currency: 'SEK' }], createdAt: '2026-11-01' }];
+        answer = REVIEW; await runPortfolioReview('fund', 'f1');
+        out.fund = { system: req.system, user: /Klientens profil saknas|allocation_targets/.test(user()), mandate: data().portfolio.mandate.instructions, targets: 'allocation_targets' in data(), basis: basis() };
+        screenerCfgs.e2e = { sets: [{ name: 'A' }], origin: { title: saved[0].title, ts: Date.now() } }; screenerOrigin = { key: 'e2e', i: 0, filters: screenerFilterKey() };
+        answer = '<triage_result>{"top_picks":[],"note":"x"}</triage_result>'; await runTriage();
+        out.fundTriage = [/fiktiv testportfölj/.test(req.system), /Horisont: /.test(req.system), 'allocation_targets' in data().portfolio, /Följde|investerarprofil/.test(saved[0].answer)].join(); screenerOrigin = null;
+
+        // Raden vid triagen pekar dit man fyller i profilen när den saknas. Chatten får den också.
+        out.chat = (await chatBuildContext(true)).my_investor_profile; chatCtx = null;
+        userSettings = {}; await renderPortfolioUse(); out.useMissing = text('#section-screener .pf-use');
+        await runDeepAnalysis(); out.deepNone = [/Skriv i avsnitt 1 vilken horisont rekommendationen gäller/.test(user()), /klientens horisont\. Marknadsläget/.test(user()), basis()];
+        return out;
+      } finally {
+        fetchQuotesChunked = real.quotes; fetchHoldingInfo = real.info; fetchSparkData = real.spark; fetchSparkSeries = real.series; renderPortfolioChart = real.chart; portfolio = real.list; savePortfolioLocal(); pfEnriched = []; userSettings = real.settings; portfolioCash = real.cash;
+        currentUser = real.user; sb.from = real.from; aiAnalyses = real.analyses; aiFunds = real.funds; latestCioDirective = real.cio; callClaudeStream = real.claude; getApiKey = real.key; aiPick = real.pick; saveAnalysis = real.save; recordDecisions = real.dec; recordAiUsage = real.usage;
+        triageGrossList = real.gross; buildDeepAnalysisContext = real.deep; maybeStartNewPeriod = real.period; getFxRates = real.fx; window.confirm = real.confirm; currentTicker = real.ticker; currentStockName = real.name; currentIsFund = real.isFund; lastSavedTriage = real.saved;
+        screenerOrigin = null; reviewCache = {}; chatCtx = null; profileOpen = false; localStorage.removeItem('user_settings'); closeTriage(); resetDeepAnalysis(true);
+      }
+    });
+    const n = r.none;
+    assert(/Utan profil vet AI:n inte.*så den får gissa\.$/.test(n.card) && !/Mål enligt din profil/.test(n.box) && n.system && n.user && !n.targets && /, ingen investerarprofil, /.test(n.basis), 'utan profil: ' + JSON.stringify(n));
+    assert(r.sum === 'Summa 95 %' && r.sumOk === 'Summa 100 %' && /Nu blir det 95 %/.test(r.wrong.msg) && r.wrong.typed === '7' && !r.wrong.stored && r.cancelled, 'formuläret: ' + JSON.stringify([r.sum, r.sumOk, r.wrong, r.cancelled]));
+    assert(r.cloud === '8000/test' && /3–7 år · normalt 60 % aktier, 30 % räntor och kassa, 10 % guld \(±12\) · hög risk · minst 5 bolag · affärer från 8 000 kr · sparar 9 000 kr i månaden/.test(r.card) && !r.html, 'sparad profil: ' + r.cloud + ' ' + r.card);
+    assert(/Det här får AI:n veta ?DIN KLIENT: .*Svenska aktier: Mini under 15 600 kr/.test(r.card) && r.refilled === '3,7,60,8 000,high,month', 'kortet och formuläret igen: ' + r.refilled + ' ' + r.card);
+    assert(/Mål enligt din profil: Aktier 48–60 % \(nu 80 %, över\) · Räntor och kassa 30–42 % \(nu 20 %, under\) · Guld 6–14 % \(nu 0,0 %, under\) · minst 5 bolag \(nu 3\)/.test(r.box), 'målen i rutan: ' + r.box);
+    // Aktierna ska ned 20 procentenheter och räntor och kassa upp 10. Guldet fattas 6 000 kr, mindre än minsta affären.
+    const v = r.review, cut = s => s.split('TEKNISKA REGLER')[0];
+    assert(/^Du är Lead Portfolio Manager för en svensk privatperson\. [\s\S]*klientens horisont[\s\S]*\n\nDIN KLIENT: [\s\S]*- Horisont: 3–7 år\. Mål: En <b>resa<\/b>\.[\s\S]*- Minsta affär: 8 000 kr\.[\s\S]*- Sparande: 9 000 kr/.test(v.system) && /### 1\. Portföljåtgärder/.test(v.system) && !/fond\b|fondens/.test(cut(v.system)), 'genomlysningens systemprompt: ' + v.system.slice(0, 2500));
+    assert(v.targets.map(t => t.part + ' ' + t.target_pct.join('–') + ' ' + t.move_sek).join() === 'Aktier 48–60 -20000,Räntor och kassa 30–42 10000,Guld 6–14 0' && !('gap_pp' in v.targets[0]) && v.direct === 3 && v.small === 'LILLA.ST', 'målen i underlaget: ' + JSON.stringify(v.targets) + v.direct + v.small);
+    assert(/flyttat åt det håll CIO-direktivet råder/.test(v.user) && /Sätt inga egna mål utanför target_pct/.test(v.user) && /too_small_to_trade = /.test(v.user) && !/fondens senaste/.test(v.user) && /, din profil \(\d{4}-\d\d-\d\d\), /.test(v.basis), 'genomlysningens regler: ' + v.basis + v.user);
+    const t = r.triage, d = r.deep;
+    for(const [what, x] of [['triagen', t], ['djupanalysen', d]]) assert(/som arbetar för en svensk privatperson\.[\s\S]*\n\nDIN KLIENT: [\s\S]*- Horisont: 3–7 år\./.test(x.system) && !/\d kr\b|Sparande|Minsta affär|institutionell fond|hedgefond/.test(x.system), what + 's systemprompt: ' + x.system.slice(0, 1500));
+    assert(/äga bolaget hela sin horisont/.test(t.user) && /Klienten äger bara 3 bolag direkt/.test(t.user) && /"target_pct":\[48,60\]/.test(t.targets) && !/sek|gap/.test(t.targets) && /\nFöljde din profil \(\d{4}-\d\d-\d\d\)\.$/.test(t.saved) && !/Profil saknas/.test(r.useOk), 'triagen: ' + JSON.stringify([t.targets, t.saved, r.useOk]) + t.user);
+    assert(/ska gälla på klientens horisont\. Marknadsläget de närmaste månaderna hör hemma i avsnitt 7/.test(d.user) && /om aktiedelen har plats för ett köp/.test(d.user) && /, din profil \(/.test(d.basis), 'djupanalysen: ' + d.basis + d.user);
+    const f = r.fund;
+    assert(/fiktiv testportfölj.*Följ dess eget mandat/.test(f.system) && !/Horisont: |Minsta affär/.test(f.system) && !f.user && f.mandate === 'Bara teknik' && !f.targets && !/profil/.test(f.basis) && r.fundTriage === 'true,false,false,false', 'AI-fondens mandat: ' + JSON.stringify([f.user, f.targets, f.basis, r.fundTriage]));
+    assert(/^3–7 år/.test(r.chat.summary) && /Profil saknas, fyll i den i Min portfölj/.test(r.useMissing) && r.deepNone[0] && !r.deepNone[1] && /ingen investerarprofil/.test(r.deepNone[2]), 'utan profil igen: ' + JSON.stringify([r.chat, r.useMissing, r.deepNone]));
   });
 
   await check('ett fel hos Yahoo ser inte ut som "inga bolag matchar"', async () => {
@@ -1173,10 +1267,10 @@ try {
         await modelBuy(f, 'VOLV-B.ST', 'Volvo B', 20000);
         const h = f.holdings[0] || {}, spent = 100000 - f.cashSek;
         const afterBuy = { spent, shares: h.shares, price: h.buyPrice, fee: spent - h.shares * h.buyPrice, log: f.reevalLog[0].commentary };
-        // Avgifter och antal: 0,25 % courtage (minst 1 kr), 0,25 % växling i annan valuta, fonder i andelar utan avgift.
-        const fees = [modelFee('X.ST', 20000, 'SEK'), modelFee('X', 20000, 'USD'), modelFee('X.ST', 100, 'SEK'), modelFee('X', 100, 'USD'), modelFee('0P00001.ST', 20000, 'SEK')];
-        const fits = [[20000, 311.2, 'SEK'], [10000, 2.5, 'USD'], [100, 0.05, 'SEK'], [300, 99, 'USD'], [101, 100, 'SEK']].map(([amt, unit, ccy]) => {
-          const n = modelSharesFor('X', amt, unit, ccy), cost = k => k * unit + modelFee('X', k * unit, ccy);
+        // Avgifter och antal: billigaste courtageklassen, 0,25 % växling i annan valuta, fonder i andelar utan avgift.
+        const fees = [modelFee('X.ST', 20000, 'SEK', 1), modelFee('X', 20000, 'USD', 10), modelFee('X.ST', 100, 'SEK', 1), modelFee('X', 100, 'USD', 10), modelFee('0P00001.ST', 20000, 'SEK', 1)];
+        const fits = [[20000, 311.2, 'SEK', 1], [10000, 2.5, 'USD', 9.5], [100, 0.05, 'SEK', 1], [300, 99, 'USD', 9.5], [101, 100, 'SEK', 1]].map(([amt, unit, ccy, rate]) => {
+          const n = modelSharesFor('X', amt, unit, ccy, rate), cost = k => k * unit + modelFee('X', k * unit, ccy, rate);
           return Number.isInteger(n) && n >= 1 && cost(n) <= amt + 0.01 && cost(n + 1) > amt - 0.01; });
         const tooLittle = await modelBuy(f, 'VOLV-B.ST', 'Volvo B', 5).then(() => 'köptes', e => e.message);
         const value = fundValue(f, await fetchQuotesChunked(['VOLV-B.ST']), await getFxRates(['SEK'])).total;
@@ -1189,15 +1283,15 @@ try {
         openModelAdd('SAAB-B.ST', 'Saab B');
         const dialog = document.getElementById('ma-fund') ? document.getElementById('ma-fund').options.length : 0;
         closeModelAdd();
-        return { afterBuy, fees, fits, tooLittle, units: modelSharesFor('0P00001.ST', 1000, 300, 'SEK'), value, rows, inAiList, afterSell, dialog };
+        return { afterBuy, fees, fits, tooLittle, units: modelSharesFor('0P00001.ST', 1000, 300, 'SEK', 1), value, rows, inAiList, afterSell, dialog };
       } finally {
         window.confirm = realConfirm; currentModelView = null;
         aiFunds = aiFunds.filter(x => x.id !== f.id); saveAIFundsLocal();
       }`);
     const b = r.afterBuy;
     assert(Number.isInteger(b.shares) && b.shares > 0 && b.spent <= 20000 && b.spent > 20000 - b.price * 1.01, `köpet ska bli så många hela aktier som ryms: ${JSON.stringify(b)}`);
-    assert(Math.abs(b.fee - b.shares * b.price * 0.0025) < 0.1 && /avgift \d+ kr/.test(b.log), `avgiften drogs fel från kassan: ${JSON.stringify(b)}`);
-    assert(r.fees.join() === '50,100,1,1.25,0', 'avgifterna: ' + r.fees.join());
+    assert(Math.abs(b.fee - 39) < 0.1 && /avgift 39 kr/.test(b.log), `avgiften drogs fel från kassan: ${JSON.stringify(b)}`); // Small, minst 39 kr
+    assert(r.fees.join() === '39,100,1,10.25,0', 'avgifterna: ' + r.fees.join());
     assert(r.fits.every(Boolean) && Math.abs(r.units - 3.3333) < 0.001, 'antalet aktier: ' + JSON.stringify([r.fits, r.units]));
     assert(/räcker inte till en aktie – en kostar \d+ kr/.test(r.tooLittle), 'för litet belopp: ' + r.tooLittle);
     assert(Math.abs(r.value - 100000) < 2000, `värdet (innehav + kassa) borde vara ≈ 100 000 kr, är ${Math.round(r.value)}`);

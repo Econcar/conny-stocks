@@ -32,7 +32,10 @@ const holdingsContent = (holdings, cash) => portfolioContent(holdings.map(h => (
 const largestCompanies = (c, min = 1, max = 10) => c.companies.filter(x => x.direct + x.viaFunds >= min).slice(0, max)
   .map(x => ({ name: x.name, direct_pct: pmR(x.direct), via_funds_pct: pmR(x.viaFunds) }));
 
-// ── Rutan i Min portfölj: innehållet mot CIO-råden ──
+// Hur många bolag som ägs direkt. A- och B-aktien, eller depåbeviset och hemmaaktien, är samma bolag.
+const directCompanies = holdings => new Set(holdings.filter(h => h.content && h.content.kind === 'aktie').map(h => h.long_name ? companyKey(h.long_name) : companyKey(h.name, true))).size;
+
+// ── Rutan i Min portfölj: innehållet mot CIO-råden och profilens mål ──
 async function renderPortfolioContent() {
   const el = document.getElementById('pf-content'), c = holdingsContent(pmHoldings(), portfolioCash);
   if(!el || !c) return;
@@ -42,9 +45,13 @@ async function renderPortfolioContent() {
   const tiles = [...known, ...Object.keys(c.classes).filter(k => !known.includes(k))].filter(k => c.classes[k] || advice.has(k));
   const list = (o, n) => Object.entries(o).slice(0, n).map(([k, v]) => `${escHtml(k)} ${pct(v)}`).join(' · ');
   const companies = largestCompanies(c, 2, 5).map(x => `${escHtml(x.name)} ${pct(x.direct_pct + x.via_funds_pct)}${!x.direct_pct ? ' via fonder' : x.via_funds_pct >= 0.1 ? ` (varav ${pct(x.via_funds_pct)} via fonder)` : ''}`).join(' · ');
+  const profile = investorProfile(), targets = profileTargets(profile, c, cio && cio.allocation), direct = directCompanies(pmHoldings());
+  const mark = (off, txt) => `<span style="color:${off ? 'var(--amber)' : 'var(--text3)'}">${txt}</span>`;
+  const goals = !targets ? '' : `<span class="muted" title="Normalläget i din profil, flyttat åt det håll CIO-analysen råder">Mål enligt din profil:</span> ${[...targets.filter(t => t.target_pct).map(t => `${t.part} ${t.target_pct.join('–')} % ${mark(t.gap_pp, `(nu ${pct(t.now_pct)}${t.gap_pp ? t.gap_pp < 0 ? ', över' : ', under' : ''})`)}`),
+    profile.min_companies && `minst ${profile.min_companies} bolag ${mark(direct < profile.min_companies, `(nu ${direct})`)}`].filter(Boolean).join(' · ')}<br>`;
   el.innerHTML = `<div style="font-weight:600;margin-bottom:8px">Vad portföljen innehåller <span class="muted" style="font-weight:400;font-size:12px">· fonderna räknas efter sitt innehåll${advice.size ? `, mot CIO-råden från ${escHtml(cio.date)}` : ''}</span></div>
     <div class="cio-strip">${tiles.map(k => `<div><div class="cio-note">${escHtml(k)}</div><div style="font-weight:600">${pct(c.classes[k] || 0)}</div><div class="cio-note" style="color:${color(advice.get(k))}">${advice.has(k) ? 'CIO: ' + nice(advice.get(k)) : ''}</div></div>`).join('')}</div>
-    <div class="cio-sectors">${Object.keys(c.sectors).length ? `<span class="muted">Sektorer:</span> ${list(c.sectors, 8)}<br>` : ''}<span class="muted">Valutor:</span> ${list(c.currencies, 6)}${companies ? `<br><span class="muted">Största bolag:</span> ${companies}` : ''}${
+    <div class="cio-sectors">${goals}${Object.keys(c.sectors).length ? `<span class="muted">Sektorer:</span> ${list(c.sectors, 8)}<br>` : ''}<span class="muted">Valutor:</span> ${list(c.currencies, 6)}${companies ? `<br><span class="muted">Största bolag:</span> ${companies}` : ''}${
       c.unknown.length ? `<br><span style="color:var(--amber)">Gick inte att klassa: ${escHtml(c.unknown.join(', '))}</span>` : ''}${c.estimated.length ? `<br><span class="cio-note">Uppskattad fördelning: ${escHtml(c.estimated.join(', '))}</span>` : ''}</div>`;
 }
 
@@ -76,8 +83,8 @@ const aiPortfolioOn = () => getSetting('ai_portfolio', { use: true }).use !== fa
 function setAiPortfolio(use) { setSetting('ai_portfolio', { use }); renderPortfolioUse(); }
 const reviewedFund = title => { const m = String(title || '').match(/· (?:AI-fond|Modellportfölj): (.+)$/); return m ? aiFunds.find(f => f.name === m[1]) : null; };
 
-// → { label, content, holdings, brief } eller null. brief = det modellen får.
-async function aiPortfolio(reviewTitle) {
+// → { label, content, holdings, fund, brief } eller null. brief = det modellen får, fund = en AI-fond eller modellportfölj.
+async function aiPortfolio(reviewTitle, cio) {
   if(!aiPortfolioOn()) return null;
   try {
     const fund = reviewedFund(reviewTitle);
@@ -86,8 +93,10 @@ async function aiPortfolio(reviewTitle) {
     if(!holdings.length || !content) return null;
     const review = await latestReview(fund ? reviewTitle : PM_TITLE_PORTFOLIO), day = ts => new Date(ts).toLocaleDateString('sv-SE'), imported = !fund && portfolioMeta().imported_at;
     const weight = h => h.value_sek != null ? pmR(h.value_sek / content.total * 100) : null;
-    return { holdings, content, label: `${fund ? fund.name : 'Min portfölj'}${imported ? ` importerad ${day(imported)}` : ''}${review && review.needs ? `, behov ur genomlysningen ${day(review.ts)}` : ''}`,
+    const targets = fund ? null : profileTargets(investorProfile(), content, cio && cio.allocation);
+    return { holdings, content, fund: !!fund, label: `${fund ? fund.name : 'Min portfölj'}${imported ? ` importerad ${day(imported)}` : ''}${review && review.needs ? `, behov ur genomlysningen ${day(review.ts)}` : ''}`,
       brief: { name: fund ? fund.name : 'Min portfölj', ...(fund ? {} : { imported_at: imported ? day(imported) : null }),
+        ...(targets ? { allocation_targets: targets.map(({ gap_pp, ...t }) => t) } : {}), direct_companies: directCompanies(holdings),
         asset_class_weights_pct: content.classes, sector_weights_pct: content.sectors, currency_exposure_pct: content.currencies, largest_companies: largestCompanies(content),
         holdings: holdings.map(h => ({ name: h.name, weight_pct: weight(h), asset_class: classText(h.content), ...(h.content.kind === 'aktie' ? { sector: h.content.label } : {}) })).sort((a, b) => (b.weight_pct || 0) - (a.weight_pct || 0)),
         needs: review && review.needs ? { from_review: day(review.ts), age_days: daysAgo(review.ts), text: review.needs } : null } };
@@ -105,5 +114,6 @@ async function renderPortfolioUse() {
     : `<label style="cursor:pointer"><input type="checkbox" ${aiPortfolioOn() ? 'checked' : ''} onchange="setAiPortfolio(this.checked)"> Väg in ${escHtml(name)}</label>${!aiPortfolioOn() ? '' : `<span>${
       fund ? `${fund.holdings.length} innehav` : `${portfolio.length} innehav, ${imported ? 'importerade ' + old(imported) : 'okänt importdatum'}`} · ${
       review && review.needs ? 'behov ur genomlysningen ' + old(review.ts) : 'ingen genomlysning att hämta behov ur'}</span>`}`;
-  els.forEach(el => { el.innerHTML = html; });
+  const missing = fund || investorProfile() ? '' : `<span>Profil saknas, <span class="card-link" style="float:none;font-size:12px" onclick="showSection('portfolio')">fyll i den i Min portfölj</span></span>`;
+  els.forEach(el => { el.innerHTML = html + missing; });
 }
