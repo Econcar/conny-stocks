@@ -634,6 +634,101 @@ try {
     assert(r.missing[0] === 'missing' && r.missing[1] === 777 && /supabase-user-settings\.sql/.test(r.missing[2]), 'utan tabell: ' + JSON.stringify(r.missing));
   });
 
+  await check('portföljens innehåll: fonder klassas via Avanza och följer med till triagen och djupanalysen', async () => {
+    // Låtsad Avanza, Yahoo och modell, påhittad portfölj. Inget riktigt AI-anrop görs.
+    const r = await inPage(async () => {
+      const real = { fetch: window.fetch, quotes: fetchQuotesChunked, spark: fetchSparkData, series: fetchSparkSeries, chart: renderPortfolioChart, list: portfolio, inst: instruments, settings: userSettings, cash: portfolioCash, user: currentUser,
+        analyses: aiAnalyses, funds: aiFunds, cio: latestCioDirective, claude: callClaudeStream, key: getApiKey, pick: aiPick, save: saveAnalysis, dec: recordDecisions, usage: recordAiUsage, gross: triageGrossList, deep: buildDeepAnalysisContext,
+        local: aiDecisionsLocal, all: aiDecisionsAll, confirm: window.confirm, ticker: currentTicker, name: currentStockName, isFund: currentIsFund, fx: getFxRates };
+      const out = {}, asked = [], saved = [], v = x => ({ raw: x }); let sent = '', answer = '', avanzaDown = false;
+      const text = sel => document.querySelector(sel).textContent.replace(/\s+/g, ' ').trim(), underlag = () => JSON.parse(sent.split('<underlag>')[1].split('</underlag>')[0]);
+      const FUND = { isin: 'SE0011527613', name: 'Global Index', fundType: 'EQUITY_FUND', categories: ['Global', 'Mix bolag'], productFee: 0.1, risk: 4, sectorChartData: [{ name: 'Teknik', y: 60 }, { name: 'Sjukvård', y: 40 }],
+        countryChartData: [{ countryCode: 'US', y: 100 }], holdingChartData: [{ name: 'Eli Lilly', isin: 'US5324571083', y: 10, type: 'HOLDING_TYPE_EQUITY' }] };
+      const AVANZA = { SE0011527613: { type: 'FUND', orderBookId: '1', title: 'Global Index' }, SE0001184961: { type: 'FUND', orderBookId: '2', title: 'Räntefond Kort' }, US6701002056: { type: 'STOCK', orderBookId: '3', title: 'Novo Nordisk ADR (NVO)' } };
+      const GUIDE = { 1: FUND, 2: { isin: 'SE0001184961', fundType: 'INTEREST_FUND', categories: ['Ränte - SEK obligationer', 'Korta'] } };
+      const YAHOO = { NVO: { price: { longName: 'Novo Nordisk A/S', quoteType: 'EQUITY' }, assetProfile: { sector: 'Healthcare', industry: 'Drug Manufacturers' } }, 'OKAND.ST': { price: { longName: 'Okänd', quoteType: 'EQUITY' } },
+        'MIX.ST': { price: { longName: 'Mixfonden', quoteType: 'MUTUALFUND' }, topHoldings: { stockPosition: v(0.6), bondPosition: v(0.4), sectorWeightings: [{ technology: v(1) }], holdings: [{ holdingName: 'Apple Inc', holdingPercent: v(0.1) }] } } };
+      try {
+        window.fetch = async (u, o) => {
+          const s = decodeURIComponent(String(u));
+          if(s.includes('/api/avanza')) {
+            if(s.includes('filtered-search')) { const q = JSON.parse(o.body); asked.push(q.query + ':' + q.searchFilter.types.length); return new Response(avanzaDown ? '{"statusCode":"INTERNAL_SERVER_ERROR"}' : JSON.stringify({ hits: AVANZA[q.query] ? [AVANZA[q.query]] : [] })); }
+            return new Response(JSON.stringify(GUIDE[s.split('/guide/')[1]]));
+          }
+          if(s.includes('/api/quote?symbol=')) return new Response(JSON.stringify({ quoteSummary: { result: [YAHOO[s.split('symbol=')[1]] || { price: {} }] } }));
+          return real.fetch(u, o);
+        };
+        fetchQuotesChunked = async t => Object.fromEntries(t.map(x => [x, { price: 100, currency: 'SEK', day: 0 }])); fetchSparkSeries = async () => ({}); fetchSparkData = async () => ({}); renderPortfolioChart = async () => {}; getFxRates = async () => ({ SEK: 1 });
+        currentUser = null; userSettings = {}; instruments = {}; pfEnriched = []; portfolioCash = 1000; aiDecisionsAll = null; window.confirm = m => { asked.push('fråga'); return false; };
+        const h = (name, ticker, isin, qty) => ({ name, ticker, isin, qty, gav: 80, currency: 'SEK' });
+        portfolio = [h('Global Index', '0P1.ST', 'SE0011527613', 50), h('Räntefond Kort', '0P2.ST', 'SE0001184961', 20), h('Novo Nordisk ADR', 'NVO', 'US6701002056', 10), h('Okänd produkt', 'OKAND.ST', 'XX0000000001', 10)];
+        const R = { regime: 'Stagflation', equities: 'UNDERVIKT', rates_short: 'ÖVERVIKT', rates_long: 'UNDERVIKT', gold: 'NEUTRAL', cash: 'ÖVERVIKT', usd_hedge: 'NEJ', overweight_sectors: ['Hälsovård'], underweight_sectors: [] };
+        let cioAge = 0; latestCioDirective = async () => ({ source: 'motorns dagliga CIO-analys', date: '2026-12-08', age_days: cioAge, allocation: R, conclusions: '# 1. Regim' });
+        aiAnalyses = [{ ts: Date.now() - 2 * 86400000, title: PM_TITLE_PORTFOLIO, answer: '### 4. X\nhemligt\n\n### 5. Strategisk Vägledning\n#### Behov\n- Sök hälsovård.\n\n### 6. Y\n<screener_config>{}</screener_config>' }];
+
+        // Min portfölj: rutan, tabellen och underlaget till genomlysningen.
+        avanzaDown = true; await loadInstruments(portfolio.map(x => x.isin)); out.afterError = Object.keys(instruments).length; avanzaDown = false; asked.length = 0;
+        await renderPortfolio(); await renderPortfolioContent();
+        out.tiles = [...document.querySelectorAll('#pf-content .cio-strip > div')].map(t => [...t.children].map(c => c.textContent).join(' ')).join(' | '); out.box = text('#pf-content .cio-sectors'); out.row = text('#pf-table-wrap tbody tr');
+        out.lookups = asked.splice(0).join(); await renderPortfolio(); out.again = asked.splice(0).join();
+        instruments.XX0000000001.at = Date.now() - 4 * 86400000; instruments.SE0011527613.at = Date.now() - 10 * 86400000; await loadInstruments(portfolio.map(x => x.isin)); out.retry = asked.splice(0).join();
+        out.pm = pmPortfolioStructure(); const msg = pmUserMessage({ portfolio: out.pm }); out.pmRules = [/Räkna dem som likviditet/, /unclassified: det går inte att se/].every(x => x.test(msg));
+
+        // Triagen, startad utan att portföljvyn har öppnats.
+        pfEnriched = []; getApiKey = () => 'sk-test'; recordAiUsage = () => {}; recordDecisions = () => {}; saveAnalysis = a => { saved.unshift(a); };
+        aiPick = async () => ({ model: 'claude-sonnet-5', effort: 'high', request: n => ({ model: 'claude-sonnet-5', max_tokens: n }) });
+        triageGrossList = async () => ({ total: 3, quotes: [], list: [{ ticker: 'NOVO-B.CO', name: 'Novo Nordisk A/S' }, { ticker: 'LLY', name: 'Eli Lilly and Company' }, { ticker: 'LLY2', name: 'Eli Lilly' }, { ticker: 'AZN.ST', name: 'AstraZeneca PLC' }] });
+        callClaudeStream = async b => { sent = b.messages[0].content; return { text: answer, usage: { input_tokens: 1000, output_tokens: 10 }, stop_reason: 'end_turn' }; };
+        answer = '<triage_result>{"top_picks":[{"ticker":"NOVO-B.CO","justification":"Billig."},{"ticker":"LLY2","justification":"Stark."}],"note":null}</triage_result>';
+        showSection('screener'); await new Promise(r => setTimeout(r, 300)); for(let i = 0; i < 100 && screenerLoading; i++) await new Promise(r => setTimeout(r, 100));
+        out.use = text('#section-screener .pf-use'); await runTriage();
+        const u = underlag(); out.triage = { owned: u.gross_list.map(g => g.owned ? g.owned.direct_pct + '/' + g.owned.via_funds_pct : '–').join(), needs: u.portfolio.needs, kronor: /value_sek|"shares"|"gav"/.test(sent), names: u.portfolio.holdings.map(x => x.name + ' ' + x.weight_pct).join(), rule: /Säg i motiveringen vilket behov/.test(sent) && /Välj inte ett bolag som ägs direkt/.test(sent) };
+        out.cards = text('#triage-out'); out.savedTriage = saved[0].answer.split('\n\n')[1];
+
+        // Djupanalysen av triagens val: direktivet, portföljen, triagens skäl och förra utlåtandet.
+        aiDecisionsLocal = [{ id: 'd', source: 'deep_analysis', ticker: 'NOVO-B.CO', action: 'AVVAKTA', direction: 0, price: 300, created_at: '2026-11-01T10:00:00Z', title: 't', note: 'För dyr' }];
+        buildDeepAnalysisContext = async () => ({ company: { ticker: 'NOVO-B.CO', name: 'Novo Nordisk B', full_name: 'Novo Nordisk A/S', sector: 'Healthcare', industry: 'Drug Manufacturers', price: 281, currency: 'DKK' } });
+        currentTicker = 'NOVO-B.CO'; currentStockName = 'Novo Nordisk B'; currentIsFund = false; answer = '### 1. Tes\nKöp.\n<decision>{"action":"KÖP"}</decision>';
+        await runDeepAnalysis(); const d = underlag();
+        out.deep = { own: d.portfolio.this_company, sector: d.portfolio.company_sector, holdings: 'holdings' in d.portfolio, triage: d.triage, prev: d.previous_deep_analysis, cio: d.cio_directive.allocation.equities,
+          rules: [/i stället för att härleda en egen regim/, /Rekommendationen i avsnitt 1 gäller aktien i sig/, /Pröva skälen mot siffrorna/, /Säg i avsnitt 1 om du ändrar det/].every(x => x.test(sent)), saved: saved[0].answer.split('\n')[0] };
+        // För gammal CIO-analys: frågan ställs även här, och Avbryt gör inget anrop.
+        cioAge = 9; sent = ''; asked.length = 0; await runDeepAnalysis(); out.old = [asked.join(), sent === '', document.getElementById('d-deep-btn').disabled, text('#d-deep-out')]; cioAge = 0;
+
+        // Krysset av: ingen portfölj skickas. Filter från en modellportföljs genomlysning: den portföljen gäller, inte Min portfölj.
+        setAiPortfolio(false); answer = '<triage_result>{"top_picks":[{"ticker":"AZN.ST","justification":"x"}]}</triage_result>';
+        await runTriage(); out.off = ['portfolio' in underlag(), /- portfolio är/.test(sent), /Ingen portfölj vägdes in/.test(saved[0].answer)]; setAiPortfolio(true);
+        aiFunds = [{ id: 'f1', name: 'Testfonden', cashSek: 2000, holdings: [{ ticker: 'MIX.ST', name: 'Mixfonden', shares: 80, buyPrice: 90, currency: 'SEK' }], createdAt: '2026-11-01' }];
+        screenerCfgs.e2e = { sets: [{ name: 'A' }], origin: { title: 'Portföljgenomlysning · Modellportfölj: Testfonden', ts: Date.now() } }; screenerOrigin = { key: 'e2e', i: 0, filters: screenerFilterKey() };
+        await runTriage(); out.fund = { name: underlag().portfolio.name, classes: JSON.stringify(underlag().portfolio.asset_class_weights_pct) }; await renderPortfolioUse(); out.fundUse = text('#section-screener .pf-use');
+        return out;
+      } finally {
+        window.fetch = real.fetch; fetchQuotesChunked = real.quotes; fetchSparkData = real.spark; fetchSparkSeries = real.series; renderPortfolioChart = real.chart; portfolio = real.list; savePortfolioLocal(); pfEnriched = []; instruments = real.inst; userSettings = real.settings;
+        portfolioCash = real.cash; currentUser = real.user; aiAnalyses = real.analyses; aiFunds = real.funds; latestCioDirective = real.cio; callClaudeStream = real.claude; getApiKey = real.key; aiPick = real.pick; saveAnalysis = real.save; recordDecisions = real.dec;
+        recordAiUsage = real.usage; triageGrossList = real.gross; buildDeepAnalysisContext = real.deep; aiDecisionsLocal = real.local; aiDecisionsAll = real.all; window.confirm = real.confirm; getFxRates = real.fx; currentTicker = real.ticker; currentStockName = real.name;
+        currentIsFund = real.isFund; screenerOrigin = null; reviewCache = {}; localStorage.removeItem('instruments'); localStorage.removeItem('user_settings'); closeTriage(); resetDeepAnalysis(true);
+      }
+    });
+    // 5 000 + 2 000 + 1 000 + 1 000 i värdepapper och 1 000 i kassa.
+    assert(r.tiles === 'Aktier 60 % CIO: Undervikt | Korta räntor 20 % CIO: Övervikt | Långa räntor 0,0 % CIO: Undervikt | Guld 0,0 % CIO: Neutral | Likvider 10 % CIO: Övervikt | Okänt 10 % ', 'rutan: ' + r.tiles);
+    assert(/Sektorer: Teknik 30 % · Hälsovård 30 % ?Valutor: USD 50 % · SEK 40 % · okänd 10 % ?Största bolag: Novo Nordisk ADR 10 % · Eli Lilly 5,0 % via fonder ?Gick inte att klassa: Okänd produkt/.test(r.box), 'rutans fördelning: ' + r.box);
+    assert(/^Global Index.*Aktier/.test(r.row), 'tabellen: ' + r.row);
+    assert(r.afterError === 0 && r.lookups === 'SE0011527613:0,SE0001184961:0,US6701002056:0,XX0000000001:0' && r.again === '' && r.retry === 'XX0000000001:0', 'uppslagen hos Avanza: ' + JSON.stringify([r.afterError, r.lookups, r.again, r.retry]));
+    const p = r.pm, global = p.holdings.find(h => h.name === 'Global Index');
+    assert(JSON.stringify(p.asset_class_weights_pct) === '{"Aktier":60,"Korta räntor":20,"Okänt":10,"Likvider":10}' && p.data_quality.unclassified.join() === 'Okänd produkt' && !p.data_quality.missing_price && r.pmRules, 'genomlysningens underlag: ' + JSON.stringify(p));
+    assert(global.product === 'Global, Mix bolag' && global.largest_sectors_pct.Teknik === 60 && global.fee_pct === 0.1 && !('content' in global) && !('isin' in global) && p.holdings.find(h => h.ticker === 'NVO').sector === 'Hälsovård', 'innehaven: ' + JSON.stringify(p.holdings));
+    const t = r.triage;
+    assert(t.owned === '10/0,0/5,0/5,–' && t.needs.text === '#### Behov\n- Sök hälsovård.' && t.needs.age_days === 2 && !t.kronor && t.names === 'Global Index 50,Räntefond Kort 20,Novo Nordisk ADR 10,Okänd produkt 10' && t.rule, 'triagens underlag: ' + JSON.stringify(t));
+    assert(/Väg in Min portfölj ?4 innehav, okänt importdatum · behov ur genomlysningen 2 dagar sedan/.test(r.use), 'raden Väg in: ' + r.use);
+    assert(/Du äger redan bolaget: 10,0 % av portföljen/.test(r.cards) && /Ägs via fonder: 5,0 % av portföljen/.test(r.cards) && /^Portföljen vägdes in: Min portfölj, behov ur genomlysningen \d{4}-\d\d-\d\d\.$/.test(r.savedTriage), 'triagens kort: ' + r.cards + ' / ' + r.savedTriage);
+    const d = r.deep;
+    assert(d.own.direct_pct === 10 && d.own.held_as === 'Novo Nordisk ADR' && d.own.return_since_purchase_pct === 25 && d.sector === 'Hälsovård' && !d.holdings && d.cio === 'UNDERVIKT', 'djupanalysens underlag: ' + JSON.stringify(d));
+    assert(d.triage.reason === 'Billig.' && d.triage.rank === 1 && d.prev.action === 'AVVAKTA' && d.prev.price_then === 300 && d.prev.reason === 'För dyr' && d.rules, 'djupanalysens bakgrund: ' + JSON.stringify(d));
+    assert(/^_Byggde på: motorns dagliga CIO-analys \(2026-12-08\), Min portfölj, behov ur genomlysningen .*, AI-triagen \d{4}-\d\d-\d\d\._$/.test(d.saved), 'sparad djupanalys: ' + d.saved);
+    assert(r.old[0] === 'fråga' && r.old[1] && r.old[2] === false && /Avbrutet, inget AI-anrop gjordes/.test(r.old[3]), 'gammal CIO-analys: ' + JSON.stringify(r.old));
+    assert(r.off.join() === 'false,false,true' && r.fund.name === 'Testfonden' && r.fund.classes === '{"Aktier":48,"Långa räntor":32,"Likvider":20}' && /Väg in Testfonden ?1 innehav · ingen genomlysning/.test(r.fundUse), 'av eller annan portfölj: ' + JSON.stringify([r.off, r.fund, r.fundUse]));
+  });
+
   await check('ett fel hos Yahoo ser inte ut som "inga bolag matchar"', async () => {
     const r = await inPage(async () => {
       const realFetch = window.fetch, realResults = screenerResults;

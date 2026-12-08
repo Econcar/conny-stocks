@@ -3,6 +3,7 @@
 -- En rad per användare och nyckel, med ett JSON-värde:
 --   'portfolio'  kassa, importdatum, Avanzas värden vid importen och kontrollen mot dem
 --   'cio_pref'   vilken CIO-analys genomlysningen och AI-triagen ska följa, och åldersgränsen
+--   'ai_portfolio'  om portföljen ska vägas in i triagen och djupanalysen
 -- Nya inställningar får en ny nyckel – tabellen behöver inte ändras.
 -- Kör i Supabase → SQL Editor. Går att köra igen. Utan tabellen fungerar appen, men
 -- inställningarna sparas då bara i webbläsaren.

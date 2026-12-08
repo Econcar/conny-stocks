@@ -106,7 +106,7 @@ function initAuth() {
     if(currentUser) {
       syncUserSettings().then(() => { // kassa, importdatum och CIO-val kan vara ändrade på en annan enhet
         portfolioCash = portfolioMeta().cash || 0;
-        if(currentSection === 'portfolio') renderPortfolio(); else renderCioPicks();
+        if(currentSection === 'portfolio') renderPortfolio(); else { renderCioPicks(); renderPortfolioUse(); }
       });
       syncWatchlistFromCloud();
       loadDecisions(); // laddar upp lokala AI-beslut

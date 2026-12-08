@@ -262,10 +262,11 @@ th.sortable:hover { color: var(--text); }
 .cio-sectors { font-size: 13px; line-height: 1.9; margin: 8px 2px 16px; }
 .cio-note { font-size: 11px; font-weight: 400; color: var(--text3); min-height: 14px; }
 .cio-new { font-size: 11px; font-weight: 600; color: var(--amber); }
-/* Raden "CIO-direktiv": vilken CIO-analys genomlysningen och triagen följer */
-.cio-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; font-size: 12px; color: var(--text3); margin: -4px 0 14px; }
-.cio-pick:empty { display: none; }
+/* Raderna vid AI-knapparna: vilken CIO-analys som styr, och om portföljen vägs in */
+.cio-pick, .pf-use { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; font-size: 12px; color: var(--text3); margin: -4px 0 14px; }
+.cio-pick:empty, .pf-use:empty { display: none; }
 .cio-pick select { width: auto; padding: 4px 8px; margin: 0 2px; }
+.pf-use { margin-top: -8px; }
 /* Genomlysningens filteruppsättningar, en rad och en knapp per uppsättning */
 .scr-set { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 8px 0; }
 .scr-set:not(:last-child) { border-bottom: 1px solid var(--border); }

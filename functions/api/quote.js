@@ -10,8 +10,9 @@ export async function onRequest(context) {
   }
   // insiderTransactions/netSharePurchaseActivity = insynshandel (SEC Form 4, dvs.
   // bara US-noterade bolag). Svenska bolag hämtas i stället från /api/insider-se.
+  // topHoldings = aktie- och räntedel, sektorer och största innehav. Finns bara för fonder och ETF:er.
   const modules = 'price,summaryDetail,assetProfile,defaultKeyStatistics,financialData,' +
-    'recommendationTrend,insiderTransactions,netSharePurchaseActivity';
+    'recommendationTrend,insiderTransactions,netSharePurchaseActivity,topHoldings';
 
   try {
     const { res, via } = await yahooFetch(

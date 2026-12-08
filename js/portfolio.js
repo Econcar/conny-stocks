@@ -178,7 +178,7 @@ async function fetchHoldingInfo(tickers){
         const res = j && j.quoteSummary && j.quoteSummary.result && j.quoteSummary.result[0];
         if(!res) return;
         const sd = res.summaryDetail || {}, pr = res.price || {}, ap = res.assetProfile || {};
-        const ks = res.defaultKeyStatistics || {};
+        const ks = res.defaultKeyStatistics || {}, th = res.topHoldings;
         const tr = res.recommendationTrend && res.recommendationTrend.trend;
         const cur = Array.isArray(tr) ? (tr.find(x => x.period === '0m') || tr[0]) : null;
         let rec = null;
@@ -196,6 +196,10 @@ async function fetchHoldingInfo(tickers){
         const insyn = insynSummering((((res.insiderTransactions || {}).transactions) || [])
           .map(x => ({ datum: (x.startDate && x.startDate.fmt) || null, text: x.transactionText || '' })));
         out[t] = { rec, insyn, langtNamn: pr.longName || pr.shortName || null,
+          // Till holdingContent (shared/holdings.js): vad innehavet är och vad en fond innehåller.
+          quoteType: pr.quoteType || null, sector: ap.sector || null, industry: ap.industry || null,
+          mix: th ? { stock: g(th.stockPosition) || 0, bond: g(th.bondPosition) || 0, top: (th.holdings || []).map(x => [x.holdingName, g(x.holdingPercent) || 0]),
+            sectors: (th.sectorWeightings || []).flatMap(o => Object.entries(o).map(([k, v]) => [k, g(v) || 0])).filter(([, v]) => v > 0) } : null,
           pe: pe != null ? +pe.toFixed(1) : null, divy,
           mcap: mc != null ? Math.round(mc/1e9) : null, sektor: ap.sector || null,
           price: g(pr.regularMarketPrice), valuta: pr.currency || sd.currency || null,
@@ -455,13 +459,14 @@ const PF_COL_DEFS = {
   pe:     { label:'P/E', val:r=>r.pe, cell:r=>`<td style="text-align:right">${r.pe!=null?r.pe.toFixed(1):'–'}</td>` },
   div:    { label:'Direktavk.', val:r=>r.divy, cell:r=>`<td style="text-align:right">${(r.divy!=null&&r.divy>0)?r.divy.toFixed(1)+'%':'–'}</td>` },
   mcap:   { label:'Börsvärde', val:r=>r.mcap, cell:r=>`<td style="text-align:right;color:var(--text2);font-size:12px">${r.mcap!=null?(r.mcap>=1000?(r.mcap/1000).toFixed(1)+'T':r.mcap+'B'):'–'}</td>` },
+  slag:   { label:'Tillgångsslag', align:'left', val:r=>classText(r.content), cell:r=>`<td style="color:var(--text2);font-size:12px">${escHtml(classText(r.content))}${r.content.estimated?' (uppskattat)':''}</td>` },
   sektor: { label:'Sektor', align:'left', val:r=>r.sektor||'', cell:r=>`<td style="color:var(--text2);font-size:12px">${escHtml(r.sektor||'–')}</td>` },
   valuta: { label:'Valuta', align:'left', val:r=>r.priceCcy||'', cell:r=>`<td style="color:var(--text2);font-size:12px">${escHtml(r.priceCcy||'–')}</td>` },
   avanza: { label:'Avanza-värde', val:r=>r.h.mv, cell:r=>`<td style="text-align:right;color:var(--text2)">${r.h.mv!=null?fmtSekNum(r.h.mv,0)+' kr':'–'}</td>` },
   value:  { label:'Värde', val:r=>r.valSek, cell:r=>{const col=r.off?'var(--red)':'var(--text)';return `<td style="text-align:right;color:${col}">${r.off?'⚠ ':''}${r.valSek!=null?fmtSekNum(r.valSek,0)+' kr':'–'}</td>`;} },
 };
-const PF_COL_ORDER = ['qty','gav','price','change','gain','weight','plkr','rec','pe','div','mcap','sektor','valuta','avanza','value'];
-const PF_DEFAULT_COLS = ['qty','gav','price','change','gain','rec','value'];
+const PF_COL_ORDER = ['slag','qty','gav','price','change','gain','weight','plkr','rec','pe','div','mcap','sektor','valuta','avanza','value'];
+const PF_DEFAULT_COLS = ['slag','qty','gav','price','change','gain','rec','value'];
 const pfColLabel = k => { const l = PF_COL_DEFS[k].label; return typeof l === 'function' ? l() : l; };
 
 function getPfCols(){
@@ -479,25 +484,24 @@ function togglePfCol(k){
   savePfCols(); renderPortfolioTable(); renderPfColMenu();
 }
 
-async function renderPortfolio(){
-  const view = document.getElementById('pf-view');
-  if(!view) return;
-  if(sb && currentUser){
-    const cloud = await pullPortfolioCloud();
-    if(cloud && cloud.length){
-      const mv = portfolioMeta().mv || {};
-      portfolio = cloud.map(h => ({ ...h, mv: mv[h.ticker] }));
-      savePortfolioLocal();
-    }
-  }
-  if(!portfolio.length){ view.innerHTML = '<div class="info-msg">Ingen portfölj sparad än. Klistra in dina innehav från Avanza ovan och tryck Tolka → Spara.</div>'; return; }
-  view.innerHTML = '<div class="info-msg">Hämtar kurser…</div>';
+// Innehaven från molnet (inloggad), med Avanzas värden från importen.
+async function syncPortfolio(){
+  const cloud = sb && currentUser ? await pullPortfolioCloud() : null;
+  if(!cloud || !cloud.length) return;
+  const mv = portfolioMeta().mv || {};
+  portfolio = cloud.map(h => ({ ...h, mv: mv[h.ticker] }));
+  savePortfolioLocal();
+}
+
+// Dagens kurser, värden i SEK och vad varje innehav innehåller → pfEnriched. history = även utvecklingen över
+// tid, som bara tabellen i portföljvyn behöver (triagen och djupanalysen klarar sig utan).
+let pfPricedAt = 0;
+async function pricePortfolio(history){
   const tickers = [...new Set(portfolio.map(h => h.ticker))];
-  let quotes = await fetchQuotesChunked(tickers);
-  // Fundamenta per innehav (analytiker, P/E, direktavk., börsvärde, sektor) – parallellt.
-  const infoPromise = fetchHoldingInfo(tickers);
-  // 5-årshistorik för utveckling över valbara perioder (1v … 5år) i tabellen.
-  const histPromise = fetchSparkSeries(tickers, '5y');
+  const slow = new Promise(r => setTimeout(r, 10000)); // svarar Avanza trögt klassas innehaven ur Yahoos uppgifter så länge
+  // info: analytiker, P/E, direktavk., börsvärde, sektor och fondernas innehåll. hist: 1v … 5 år i tabellen.
+  const [quotes, info, hist] = await Promise.all([fetchQuotesChunked(tickers), fetchHoldingInfo(tickers), history ? fetchSparkSeries(tickers, '5y') : {},
+    Promise.race([loadInstruments(portfolio.map(h => h.isin)), slow])]);
   // Valutakurser baseras på Yahoos EGEN prisvaluta per innehav (inte Avanzas etikett),
   // så pence/cent och felnoteringar hanteras rätt.
   const priceCcys = [...new Set(Object.values(quotes).map(q => normPriceCurrency(q.currency).ccy).filter(c => c && c !== 'SEK'))];
@@ -507,11 +511,7 @@ async function renderPortfolio(){
   let fx = {};
   if(fxSyms.length){ try { const fd = await fetchSparkData(fxSyms); allCcys.forEach(c => { const s = FX_SYMBOL[c]; if(s && fd[s]) fx[c] = fd[s].price; }); } catch(e){} }
   const rateOf = c => { c = (c||'SEK').toUpperCase(); if(c === 'SEK') return 1; return fx[c] != null ? fx[c] : null; };
-  const info = await infoPromise;
-  const hist = await histPromise;
 
-  const hasMv = portfolio.some(h => h.mv != null);
-  let totalSek = 0, totalCostSek = 0, totalMv = 0, partial = false;
   pfEnriched = portfolio.map(h => {
     const q = quotes[h.ticker], day = q ? q.day : null;
     // Normalisera kursen till huvudvaluta (pence→pund) och räkna om med Yahoos valuta.
@@ -522,22 +522,32 @@ async function renderPortfolio(){
     const gavRate = rateOf(h.currency);
     const valSek = (price != null && h.qty != null && rate != null) ? price*h.qty*rate : null;
     const costSek = (h.gav != null && h.qty != null && gavRate != null) ? h.gav*h.qty*gavRate : null;
-    if(valSek != null) totalSek += valSek; else partial = true;
-    if(costSek != null) totalCostSek += costSek;
-    if(h.mv != null) totalMv += h.mv;
     const gain = (price != null && h.gav) ? ((price - h.gav)/h.gav)*100 : null;
     const inf = info[h.ticker] || {};
     const rec = inf.rec || null;
-    const plSek = (valSek != null && costSek != null) ? valSek - costSek : null;
+    const content = holdingContent(h.name || h.ticker, priceCcy, instruments[h.isin] && instruments[h.isin].kind ? instruments[h.isin] : null, inf);
     // Utveckling över flera perioder ur 5-årshistoriken (1 dag kommer från kursanropet).
     const s = hist[h.ticker];
     const rets = { '1d': day, '1w': pfReturn(s,'1w'), '1mo': pfReturn(s,'1mo'), 'ytd': pfReturn(s,'ytd'),
                    '1y': pfReturn(s,'1y'), '2y': pfReturn(s,'2y'), '5y': pfReturn(s,'5y') };
-    return { h, price, valSek, gain, off: false, rec, recBuy: rec ? rec.buy : null, plSek, priceCcy,
+    return { h, price, valSek, costSek, gain, off: false, rec, recBuy: rec ? rec.buy : null, plSek: valSek != null && costSek != null ? valSek - costSek : null, priceCcy,
       pe: inf.pe != null ? inf.pe : null, divy: inf.divy != null ? inf.divy : null,
-      mcap: inf.mcap != null ? inf.mcap : null, sektor: inf.sektor || null,
+      mcap: inf.mcap != null ? inf.mcap : null, sektor: content.label, content, longName: inf.langtNamn || null,
       rets, name: (h.name||h.ticker).toLowerCase() };
   });
+  pfPricedAt = Date.now();
+}
+
+async function renderPortfolio(){
+  const view = document.getElementById('pf-view');
+  if(!view) return;
+  await syncPortfolio();
+  if(!portfolio.length){ view.innerHTML = '<div class="info-msg">Ingen portfölj sparad än. Klistra in dina innehav från Avanza ovan och tryck Tolka → Spara.</div>'; return; }
+  view.innerHTML = '<div class="info-msg">Hämtar kurser…</div>';
+  await pricePortfolio(true);
+  const sumOf = f => pfEnriched.reduce((s, r) => s + (f(r) || 0), 0);
+  const hasMv = portfolio.some(h => h.mv != null), partial = pfEnriched.some(r => r.valSek == null);
+  const totalSek = sumOf(r => r.valSek), totalCostSek = sumOf(r => r.costSek), totalMv = sumOf(r => r.h.mv);
   // Värdena jämförs med Avanzas en gång per innehav, och bara importdagen. Senare skiljer de sig
   // ändå, eftersom kurserna har rört sig.
   const meta = portfolioMeta(), checks = { ...meta.checks };
@@ -558,6 +568,7 @@ async function renderPortfolio(){
       <div class="kpi-card"><div class="kpi-label">Antal innehav</div><div class="kpi-value">${portfolio.length}</div></div>
     </div>
     <div id="pf-dates" style="font-size:12px;color:var(--text3);margin:-4px 0 14px">${pfDatesHtml()}</div>
+    <div id="pf-content" class="pf-card"></div>
     <div style="margin-bottom:12px;display:flex;gap:8px;flex-wrap:wrap">
       <button class="action-btn" id="pf-review-btn" onclick="runPortfolioReview('portfolio')" title="Portfolio Manager: stresstestar innehaven mot CIO-analysen och riskbarometern">✦ Kör Portföljgenomlysning</button>
     </div>
@@ -590,6 +601,7 @@ async function renderPortfolio(){
     ${outliers.length ? `<div class="info-msg" style="margin-top:8px;background:rgba(239,68,68,0.08);border-color:rgba(239,68,68,0.25);color:var(--red)">⚠ De här innehaven avvek mer än 10 % från Avanzas värde vid importen. Kontrollera tickern, troligen är det fel börs eller valuta:<br>${outliers.map(escHtml).join('<br>')}</div>` : ''}
     ${partial ? '<div class="info-msg" style="margin-top:8px">Vissa värden saknas (okänd kurs eller valutakurs) och räknas inte in i totalen.</div>' : ''}`;
   renderPortfolioTable();
+  renderPortfolioContent();
   renderPortfolioAnalyses();
   renderPortfolioChart();
   renderCioPicks();
@@ -984,67 +996,72 @@ function screenerCapabilities() {
   };
 }
 
-// Innehav → portföljstruktur med vikter (inkl. kassa) samt sektor- och valutafördelning.
+// Innehav → portföljstruktur med vikter (inkl. kassa) och fördelning per tillgångsslag, sektor och valuta, där
+// fonderna räknas efter sitt innehåll (shared/holdings.js).
 // checks = portföljens importkontroll (portfolioMeta) – innehav med osäkra siffror pekas ut för modellen.
 function pmStructure(holdings, cashSek, checks = {}) {
   const secSek = holdings.reduce((s, h) => s + (h.value_sek || 0), 0);
-  const total = secSek + (cashSek || 0);
+  const total = secSek + (cashSek || 0), c = holdingsContent(holdings, cashSek);
   const pct = v => total ? pmR(v / total * 100) : null;
-  const sumBy = key => {
-    const m = {};
-    for(const h of holdings) if(h.value_sek != null) { const k = h[key] || 'okänd'; m[k] = (m[k] || 0) + h.value_sek; }
-    return Object.fromEntries(Object.entries(m).sort((a, b) => b[1] - a[1]).map(([k, v]) => [k, pct(v)]));
-  };
   const label = h => `${h.name} (${h.ticker})`;
-  const missing = holdings.filter(h => h.value_sek == null).map(label);
-  const deviated = holdings.filter(h => checks[h.ticker]).map(h => ({ holding: label(h), our_value_sek: checks[h.ticker].ours, avanza_value_sek: checks[h.ticker].avanza }));
+  const doubts = { missing_price: holdings.filter(h => h.value_sek == null).map(label),
+    value_deviated_at_import: holdings.filter(h => checks[h.ticker]).map(h => ({ holding: label(h), our_value_sek: checks[h.ticker].ours, avanza_value_sek: checks[h.ticker].avanza })),
+    unclassified: c ? c.unknown : [], estimated_split: c ? c.estimated : [] };
+  // Aktier: sektor. Fonder: kategori, de största sektorerna, avgift och risk (1–7).
+  const about = x => !x ? {} : { asset_class: classText(x), ...(x.kind === 'aktie' ? { sector: x.label } : { product: x.label,
+    ...(Object.keys(x.sectors).length ? { largest_sectors_pct: Object.fromEntries(Object.entries(x.sectors).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k, v]) => [k, Math.round(v * 100)])) } : {}),
+    ...(x.fee != null ? { fee_pct: x.fee } : {}), ...(x.risk != null ? { risk_1_to_7: x.risk } : {}) }) };
   return {
-    ...(missing.length || deviated.length ? { data_quality: { missing_price: missing, value_deviated_at_import: deviated } } : {}),
+    ...(Object.values(doubts).some(l => l.length) ? { data_quality: Object.fromEntries(Object.entries(doubts).filter(([, l]) => l.length)) } : {}),
     total_value_sek: Math.round(total), securities_value_sek: Math.round(secSek),
     cash_sek: Math.round(cashSek || 0), cash_pct: pct(cashSek || 0),
-    sector_weights_pct: sumBy('sector'), currency_weights_pct: sumBy('currency'),
-    holdings: holdings.map(h => ({ ...h, weight_pct: h.value_sek != null ? pct(h.value_sek) : null,
+    ...(c ? { asset_class_weights_pct: c.classes, sector_weights_pct: c.sectors, currency_exposure_pct: c.currencies, largest_companies: largestCompanies(c) } : {}),
+    holdings: holdings.map(({ content, isin, long_name, ...h }) => ({ ...h, ...about(content), weight_pct: h.value_sek != null ? pct(h.value_sek) : null,
       value_sek: h.value_sek != null ? Math.round(h.value_sek) : null }))
       .sort((a, b) => (b.weight_pct || 0) - (a.weight_pct || 0))
   };
 }
 
-// Min portfölj: bygger på pfEnriched (redan prissatt och SEK-omräknat av portföljvyn).
+// Min portfölj: bygger på pfEnriched (redan prissatt och SEK-omräknat av pricePortfolio).
+const pmHoldings = () => pfEnriched.map(e => ({
+  ticker: e.h.ticker, name: e.h.name || e.h.ticker, currency: e.priceCcy || null,
+  value_sek: e.valSek, gav: e.h.gav != null ? e.h.gav : null, price: pmR(e.price, 2),
+  return_vs_gav_pct: pmR(e.gain), return_1y_pct: pmR(e.rets && e.rets['1y']),
+  shares: e.h.qty != null ? e.h.qty : null,
+  price_sek: (e.valSek != null && e.h.qty) ? pmR(e.valSek / e.h.qty, 2) : null,
+  isin: e.h.isin || null, long_name: e.longName || null, content: e.content
+}));
 function pmPortfolioStructure() {
-  const holdings = pfEnriched.map(e => ({
-    ticker: e.h.ticker, name: e.h.name || e.h.ticker, sector: e.sektor || null, currency: e.priceCcy || null,
-    value_sek: e.valSek, gav: e.h.gav != null ? e.h.gav : null, price: pmR(e.price, 2),
-    return_vs_gav_pct: pmR(e.gain), return_1y_pct: pmR(e.rets && e.rets['1y']),
-    shares: e.h.qty != null ? e.h.qty : null,
-    price_sek: (e.valSek != null && e.h.qty) ? pmR(e.valSek / e.h.qty, 2) : null
-  }));
   const cost = pfEnriched.reduce((s, e) => s + (e.plSek != null ? e.valSek - e.plSek : 0), 0);
   const pl = pfEnriched.reduce((s, e) => s + (e.plSek != null ? e.plSek : 0), 0);
   const meta = portfolioMeta(), day = iso => iso ? new Date(iso).toLocaleDateString('sv-SE') : null;
   return { name: 'Min portfölj (Avanza)', imported_at: day(meta.imported_at), cash_updated_at: day(meta.cash_at),
-    ...pmStructure(holdings, portfolioCash, meta.checks || {}),
+    ...pmStructure(pmHoldings(), portfolioCash, meta.checks || {}),
     total_return_vs_cost_pct: cost > 0 ? pmR(pl / cost * 100) : null };
 }
 
-// AI-fond: prissätter innehaven nu och hämtar sektor per ticker. Fonden är fullinvesterad.
-async function pmFundStructure(f) {
+// AI-fond eller modellportfölj: prissätter innehaven nu. De saknar ISIN, så innehållet klassas ur Yahoos uppgifter.
+async function pmFundHoldings(f) {
   const tickers = f.holdings.map(h => h.ticker);
   const [q, fx, info] = await Promise.all([
     fetchQuotesChunked(tickers), getFxRates([...new Set(f.holdings.map(h => h.currency))]), fetchHoldingInfo(tickers)
   ]);
-  const holdings = f.holdings.map(h => {
+  return f.holdings.map(h => {
     const d = q[h.ticker], pc = d && d.currency ? normPriceCurrency(d.currency) : null;
     const price = d && d.price != null ? (pc ? d.price / pc.div : d.price) : null;
-    const rate = fx[(h.currency || 'SEK').toUpperCase()];
-    return { ticker: h.ticker, name: h.name || h.ticker, sector: (info[h.ticker] || {}).sektor || null, currency: h.currency || null,
+    const rate = fx[(h.currency || 'SEK').toUpperCase()], inf = info[h.ticker] || {};
+    return { ticker: h.ticker, name: h.name || h.ticker, currency: h.currency || null,
       value_sek: (price != null && rate != null) ? price * h.shares * rate : null,
       purchase_price: h.buyPrice, price: pmR(price, 2),
       return_since_purchase_pct: (price != null && h.buyPrice) ? pmR((price - h.buyPrice) / h.buyPrice * 100) : null,
       rationale: h.rationale || null,
       shares: h.shares != null ? pmR(h.shares, 4) : null,
-      price_sek: (price != null && rate != null) ? pmR(price * rate, 2) : null };
+      price_sek: (price != null && rate != null) ? pmR(price * rate, 2) : null,
+      long_name: inf.langtNamn || null, content: holdingContent(h.name || h.ticker, h.currency, null, inf) };
   });
-  const s = pmStructure(holdings, f.cashSek || 0); // modellportföljer har kassa, AI-fonder är fullinvesterade
+}
+async function pmFundStructure(f) {
+  const s = pmStructure(await pmFundHoldings(f), f.cashSek || 0); // modellportföljer har kassa, AI-fonder är fullinvesterade
   return { name: `${isModelFund(f) ? 'Modellportfölj' : 'AI-fond'}: ${f.name}`, ...s,
     mandate: { instructions: f.instructions || null, strategy: f.strategy || null },
     start_value_sek: f.startValueSek || null, started: (f.createdAt || '').slice(0, 10) || null,
@@ -1056,10 +1073,13 @@ function pmUserMessage(ctx) {
   return `Dagens datum: ${today}. Genomlys portföljen nedan mot fondens senaste makro-direktiv och riskbarometern.
 
 Om underlaget:
-- Alla belopp är i SEK, redan omräknade av plattformen. weight_pct är andel av portföljens totala värde inklusive kassa; sector_weights_pct och currency_weights_pct summerar innehaven på samma sätt.
+- Alla belopp är i SEK, redan omräknade av plattformen. weight_pct är andel av portföljens totala värde inklusive kassa.
+- asset_class_weights_pct, sector_weights_pct och currency_exposure_pct är också procent av allt, med fondernas innehåll inräknat: en global indexfond är aktier i flera sektorer och mest dollar. Tillgångsslagen heter som råden i cio_directive.allocation. Ställ dem mot varandra i avsnitt 2. Försvar och Halvledare syns bara för direktägda bolag, eftersom fonderna redovisar dem under Industri och Teknik. Valutan "okänd" är börshandlade fonder, vars länder plattformen inte har.
+- Korta räntor är korta räntefonder och likviditetsfonder. Räkna dem som likviditet tillsammans med kassan när du bedömer målnivån för kassan.
+- largest_companies är de bolag portföljen äger mest av, direkt och via fondernas största innehav. Använd det i avsnitt 3.
 - return_vs_gav_pct / return_since_purchase_pct = kursutveckling mot anskaffningskursen i aktiens egen valuta (valutaeffekten ingår inte). return_1y_pct = kursutveckling senaste året.
 - cio_directive är slutsatserna ur CIO-analysen som ska följas (allokering & regim, megatrender & geopolitik, sektorallokering, systemisk risk); age_days = hur gammal den är. Är den null finns ingen CIO-analys – säg det och utgå från riskbarometern.${cioHeldText(ctx.cio_directive, 'Låt det inte ensamt motivera en affär, och skriv i motiveringen att rådet är nytt.')}
-- risk_barometer: värde, förändring 1/3/6 månader och läge mot 50-dagarssnitt.${ctx.portfolio.mandate ? '\n- mandate är fondens förvaltningsmandat (ägarens instruktioner). Håll åtgärderna inom mandatet eller motivera uttryckligen varför det bör ändras.' : ''}${'imported_at' in ctx.portfolio ? '\n- imported_at = när innehaven senast importerades från Avanza, cash_updated_at = när kassan senast angavs (null = okänt). Är något av dem okänt eller mer än en månad gammalt: säg i avsnitt 1 att antal och kassa ska stämmas av före handel.' : ''}${ctx.portfolio.data_quality ? '\n- data_quality räknar upp innehav med osäkra siffror. missing_price: kursen saknas, så innehavet ingår inte i vikterna. value_deviated_at_import: vårt värde avvek mer än 10 % från Avanzas vid importen, troligen för att tickern pekar på fel börs eller valuta. Dra inga slutsatser av de innehavens siffror och föreslå ingen affär i dem. Skriv i avsnitt 1 att de behöver kontrolleras.' : ''}
+- risk_barometer: värde, förändring 1/3/6 månader och läge mot 50-dagarssnitt.${ctx.portfolio.mandate ? '\n- mandate är fondens förvaltningsmandat (ägarens instruktioner). Håll åtgärderna inom mandatet eller motivera uttryckligen varför det bör ändras.' : ''}${'imported_at' in ctx.portfolio ? '\n- imported_at = när innehaven senast importerades från Avanza, cash_updated_at = när kassan senast angavs (null = okänt). Är något av dem okänt eller mer än en månad gammalt: säg i avsnitt 1 att antal och kassa ska stämmas av före handel.' : ''}${ctx.portfolio.data_quality ? '\n- data_quality räknar upp innehav med osäkra siffror. missing_price: kursen saknas, så innehavet ingår inte i vikterna. value_deviated_at_import: vårt värde avvek mer än 10 % från Avanzas vid importen, troligen för att tickern pekar på fel börs eller valuta. Dra inga slutsatser av de innehavens siffror och föreslå ingen affär i dem. Skriv i avsnitt 1 att de behöver kontrolleras. unclassified: det går inte att se vad innehavet innehåller, så gissa inte och föreslå ingen affär på en gissning. estimated_split: blandfonder där fördelningen mellan aktier och räntor är uppskattad.' : ''}
 - screener_capabilities beskriver vad plattformens Aktiescreener faktiskt kan. Använd i screener_config bara länder ur countries och sektorer ur sectors, stavade exakt så (texten efter sektorn säger vad den omfattar). Läs limits innan du sätter trösklar. Filter den saknar, t.ex. FCF-marginal, kan du nämna i avsnitt 5 som något att kontrollera per bolag i Aktiedetalj (Institutionell djupanalys).
 - null eller saknade fält betyder att datan inte gick att hämta. Hitta inte på siffror för dem.
 - Investeraren är en svensk privatperson som räknar i SEK (investor). När du anger målnivå för kassan: säg konkret var kassan ska ligga för en svensk sparare – t.ex. sparkonto med statlig insättningsgaranti, en kort räntefond eller statsskuldväxlar – och ungefär vilken ränta det ger i SEK utifrån Riksbankens styrränta (riksbank_policy_rate_pct). Amerikanska T-bill-räntor gäller bara den som håller USD och tar valutarisk – säg det i så fall uttryckligen.
@@ -1267,14 +1287,16 @@ async function avanzaGet(path) {
   return await r.json();
 }
 
-async function avanzaSearchFunds(query) {
+// types = [] söker bland allt: aktier, fonder, ETF:er och certifikat. En ISIN-kod fungerar som sökord.
+async function avanzaSearch(query, types, size = 6) {
   const r = await fetch(`/api/avanza?path=${encodeURIComponent('/_api/search/filtered-search')}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ query, searchFilter: { types: ['FUND'] }, pagination: { from: 0, size: 6 } })
+    body: JSON.stringify({ query, searchFilter: { types }, pagination: { from: 0, size } })
   });
   return await r.json();
 }
+const avanzaSearchFunds = query => avanzaSearch(query, ['FUND']);
 
 function renderSearchResults(local, remote, funds) {
   const localHtml = local.map(s=>`

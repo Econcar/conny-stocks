@@ -9,6 +9,32 @@ Nyast först. Poster som ångrats stryks inte — de får en rad om vad som ersa
 
 ---
 
+### 2026-12-08 · Fonder räknas efter sitt innehåll, och portföljen följer med till triagen och djupanalysen
+
+**Innehållet:** varje innehav delas upp i tillgångsslag, sektorer, valutor och bolag (`shared/holdings.js`).
+Tillgångsslagen heter som CIO-analysens råd, så att de går att ställa mot varandra. Tidigare räknades en fond
+som "okänd sektor" och en kort räntefond inte som likviditet, och modellen fick gissa vad fonderna innehöll.
+
+**Källorna:** Avanzas sök på ISIN säger vad innehavet är, och fondguiden ger kategori, sektorer, länder och
+de 25 största innehaven. Yahoo ger aktie- och räntedelen för fonder och ETF:er. Båda behövs: Avanza skiljer
+korta räntefonder från långa, och bara Yahoo har aktiedelen i en blandfond. Uppgifterna sparas i webbläsaren i
+30 dagar. **Kostnad:** ett inofficiellt API till att bero på. Svarar det inte klassas innehaven ur Yahoos
+uppgifter, och det som inte går att klassa visas som okänt i stället för att gissas.
+
+**Ägda bolag känns igen på namnet,** inte på ticker eller ISIN. Ett depåbevis har både en annan ticker och en
+annan ISIN än hemmaaktien, och screenerns rader saknar ISIN. Nyckeln stämmer för 256 av de 257 vanligaste
+bolagen i 392 fonder. Hela nyckeln måste vara lika, så att Volvo och Volvo Cars hålls isär.
+
+**Triagen och djupanalysen får portföljen i procent,** aldrig i kronor eller antal. De behöver veta vad som
+väger tungt, inte hur mycket pengar det är. Krysset "Väg in" stänger av det. Kom filtren från en genomlysning
+av en modellportfölj eller AI-fond är det den portföljen som räknas.
+
+**Djupanalysen tillämpar CIO-direktivet** i stället för att härleda ett eget makroläge ur samma siffror, vilket
+kunde ge två motstridiga svar samma dag. Dess Köp/Avvakta/Sälj gäller fortfarande aktien i sig, inte om den
+passar portföljen. Annars skulle uppföljningen i AI:ns träffsäkerhet mäta två saker på en gång.
+
+---
+
 ### 2026-12-08 · CIO-analysen får ett minne, och råden sparas i fast form
 
 **Råden i fast form:** analysen avslutas med ett dolt JSON-block (`<allocation>`): regim ur en lista på
