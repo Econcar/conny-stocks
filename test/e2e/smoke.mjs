@@ -209,6 +209,21 @@ try {
     assert(r.nordea === '11.7,1.74,9' && r.yields === '7.9,0,3.1,0', 'forward P/E, P/B eller direktavkastning: ' + r.nordea + ' / ' + r.yields);
   });
 
+  await check('rutan "Ny version finns" väntar tills alla filer är utbytta', async () => {
+    const r = await inPage(async () => {
+      const realFetch = window.fetch, realTimeout = window.setTimeout, shown = () => !!document.getElementById('new-version');
+      let later = 0;
+      try {
+        window.fetch = async (u, o) => String(u).includes('js/version.js') ? new Response('const APP_VERSION = { number: 99999 };') : realFetch(u, o);
+        window.setTimeout = (f, ms, ...a) => f === checkForNewVersion ? (later = ms, 0) : realTimeout(f, ms, ...a);
+        await checkForNewVersion(); const first = shown();
+        newVersionSeen -= 60000; await checkForNewVersion();
+        return { first, later, second: shown() };
+      } finally { window.fetch = realFetch; window.setTimeout = realTimeout; newVersionSeen = 0; if(shown()) document.getElementById('new-version').remove(); }
+    });
+    assert(!r.first && r.later > 60000 && r.second, JSON.stringify(r));
+  });
+
   await check('guiden "Så kör du AI-analyserna" finns vid varje steg', async () => {
     const n = await evaluate(`return [...document.querySelectorAll('.ai-guide[data-here]')].filter(e => e.textContent.includes('Så kör du AI-analyserna')).length`);
     assert(n >= 3, `bara ${n} ifyllda guider`);
