@@ -98,6 +98,9 @@ async function runDailyCio() {
     return true;
   } catch (err) {
     console.error(`CIO-analys misslyckades: ${err.message}`);
+    // Övriga jobb körs klart, men körningen blir röd i GitHub (och du får mejl) – annars märks det
+    // inte att appen visar en gammal analys. Reservkörningen samma dag försöker igen.
+    process.exitCode = 1;
     return false;
   }
 }

@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
-const { buildCioContext, cioHeadlines, cioGatherMarketData, CIO_SYMBOLS } = require('../shared/cio.js');
+const { buildCioContext, cioHeadlines, cioGatherMarketData, cioUserMessage, cioFault, CIO_SYMBOLS, CIO_FIELD_NAMES } = require('../shared/cio.js');
 
 // 100 handelsdagar som stiger linjärt från `from` till `to`.
 const series = (from, to) => {
@@ -36,6 +36,46 @@ test('saknad data blir null, inte ett fel', () => {
   assert.equal(ctx.commodities.copper_gold_ratio_x1000, null);
   assert.equal(ctx.central_banks_and_inflation.fed_funds_target_pct, null);
   assert.deepEqual(ctx.headlines, []);
+});
+
+// Underlaget saknade amerikansk inflation i 24 analyser i rad utan att någon märkte det.
+test('missing_data: varje fält från en källa har ett namn, uträknade fält räknas inte upp', () => {
+  const ctx = buildCioContext({});
+  const derived = ['se_curve_10y_minus_3m_pp', 'riskfree_sek_3m_pct', 'real_riskfree_sek_3m_pp', 'us_minus_se_3m_pp', 'us_minus_se_10y_pp',
+    'copper_gold_ratio_x1000', 'hyg_ief_ratio'];
+  const groups = Object.values(ctx).filter(g => g && typeof g === 'object' && !Array.isArray(g));
+  const fields = groups.flatMap(g => Object.keys(g)).filter(k => !derived.includes(k));
+  assert.deepEqual(fields.filter(k => !CIO_FIELD_NAMES[k]), [], 'fält utan namn i CIO_FIELD_NAMES – en lucka där skulle inte synas');
+  assert.deepEqual([...ctx.missing_data].sort(), [...Object.values(CIO_FIELD_NAMES), 'megatrender', 'nyhetsrubriker'].sort());
+});
+
+test('missing_data: bara det som saknas, och modellen ombeds skriva ut det', () => {
+  const spark = Object.fromEntries(Object.values(CIO_SYMBOLS).flatMap(g => Object.keys(g)).map(s => [s, series(4, 5)]));
+  const rate = { rate: 2, date: '2026-12-04' };
+  const rates = { fed: { low: 3.75, high: 4, effr: 3.9 }, riksbank: rate, ecb: rate,
+    se: { tbill_1m: rate, tbill_3m: rate, tbill_6m: rate, gov_2y: rate, gov_5y: rate, gov_10y: rate } };
+  const macro = { us_cpi: { value: 3.7, date: '2026-09-01' }, us_core_cpi: { value: 2.6, date: '2026-09-01' }, se_kpif: { value: 1.9, date: '2026-11' } };
+  const rest = { megatrends: [{ name: 'AI' }], headlines: [{ summary: 'Tullar höjs', source: 'rss' }] };
+
+  const full = buildCioContext({ spark, rates, macro, ...rest });
+  assert.deepEqual(full.missing_data, []);
+  assert.deepEqual(full.central_banks_and_inflation.us_cpi_yoy_pct, { value: 3.7, period: '2026-09-01' });
+  assert.ok(!cioUserMessage(full).includes('Saknat underlag'));
+
+  const { '^VIX': _, ...noVix } = spark;
+  const gaps = buildCioContext({ spark: noVix, rates, macro: { ...macro, us_cpi: null }, ...rest });
+  assert.deepEqual(gaps.missing_data, ['USA:s inflation (KPI)', 'VIX']);
+  assert.match(cioUserMessage(gaps), /"\*\*Saknat underlag:\*\*"/);
+});
+
+test('en hel CIO-analys har avslutats av modellen och har sektion 7', () => {
+  const body = '# 1. Taktisk Allokering & Regim\nText.\n\n';
+  for (const h of ['# 7. Så gör du i Sverige (Avanza, ISK)', '### 7. Så gör du i Sverige (Avanza, ISK)', '## 7) Sverige', '**7. Så gör du i Sverige**', '## Så gör du i Sverige'])
+    assert.equal(cioFault(body + h + '\n- Behåll.', 'end_turn'), null, h);
+  assert.match(cioFault(body + 'Se sektion 7, Så gör du i Sverige.', 'end_turn'), /sektion 7 saknas/); // bara omnämnd
+  assert.match(cioFault(body + '# 7. Så gör du i Sverige\n- Beh', 'max_tokens'), /kapades/);
+  assert.match(cioFault(body + '# 7. Så gör du i Sverige', null), /i förtid/);
+  assert.match(cioFault('', 'end_turn'), /tomt svar/);
 });
 
 test('rubriker: dubbletter och gamla bort, makroflödet före bolagsfilingar', () => {

@@ -9,6 +9,7 @@
 <script src="shared/cio.js"></script>
 <script src="shared/engine-schedule.js"></script>
 <script src="shared/ai-models.js"></script>
+<script src="shared/valuation.js"></script>
 <link rel="stylesheet" href="css/app.css">
 </head>
 <body>
@@ -288,7 +289,7 @@
           <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
             <div>
               <div class="card-title" style="margin-bottom:4px">Institutionell djupanalys</div>
-              <div style="font-size:12px;color:var(--text3)">Top-down (makro, riskregim, megatrender) + bottom-up (vallgrav, kassaflöden, värdering, djävulens advokat) · Sonnet 5 · sparas i Sparade analyser</div>
+              <div style="font-size:12px;color:var(--text3)">Top-down (makro, riskregim, megatrender) + bottom-up (vallgrav, kassaflöden, värdering, djävulens advokat) · <span id="d-deep-model"></span>sparas i Sparade analyser</div>
             </div>
             <button class="action-btn" id="d-deep-btn" onclick="runDeepAnalysis()">✦ Kör Institutionell Djupanalys</button>
           </div>

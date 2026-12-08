@@ -106,7 +106,9 @@ Lägg in dessa som **repo-secrets** (Settings → Secrets and variables → Acti
   där, inte på två ställen. Marknadsdatan hämtas via appens egna `/api`-proxys
   (`ENGINE_APP_URL`, default `https://conny-stocks.pages.dev`), så FRED-nyckeln behövs bara i
   Cloudflare. Modell via `ENGINE_CIO_MODEL` (default Sonnet 5, effort medium). Kör enbart den
-  med `node engine/run.js --cio-only`.
+  med `node engine/run.js --cio-only`. En analys som kapats eller saknar sektion 7 sparas inte:
+  den förra ligger kvar och körningen slutar med kod 1. Det som inte gick att hämta till underlaget
+  loggas och sparas i `snapshot.missing_data`. Analysen vilar på söndagar om lördagens körning gick.
 - **Daglig megatrend-analys:** AI-analys per långsiktigt tema (`lib/megatrends.js`), grundad i
   de senaste dagarnas signaler (matchas på nyckelord). Sparas i `megatrends` (kräver
   `../supabase-megatrends.sql`). Modell via `ENGINE_TREND_MODEL`. Kör enbart den med

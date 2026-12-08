@@ -50,7 +50,7 @@ function aiGuideHtml(here) {
       <div style="flex-shrink:0;width:20px;height:20px;border-radius:50%;background:${key === here ? 'var(--accent)' : 'var(--surface2)'};color:${key === here ? '#fff' : 'var(--text2)'};font-size:11px;font-weight:600;display:flex;align-items:center;justify-content:center">${n}</div>
       <div><b style="color:var(--text)">${title}</b> <span class="muted">· ${where}</span>${key === here ? ' <span style="color:var(--accent);font-weight:600">← du är här</span>' : ''}<br>${what}</div>
     </div>`;
-  return `<details style="margin-top:12px">
+  return `<details style="margin-top:12px" ontoggle="if(this.open)fillGuideCosts(this)">
     <summary style="cursor:pointer;color:var(--accent);font-size:12px;user-select:none">Så kör du AI-analyserna ▾</summary>
     <div style="font-size:12px;line-height:1.7;color:var(--text2);margin-top:10px;border-top:1px solid var(--border);padding-top:10px">
       <b style="color:var(--text)">Innan du börjar</b> (en gång):
@@ -61,7 +61,7 @@ function aiGuideHtml(here) {
       </div>
       <div style="margin-top:10px"><b style="color:var(--text)">Flödet</b> – varje steg bygger på det förra:</div>
       ${step('cio', 1, '✦ Kör CIO-analys', link('dashboard', 'Översikt'),
-        'Makrobilden: vilken regim vi är i, hur aktier, räntor, guld och kassa ska viktas, och vilka sektorer som ska över- respektive underviktas. Körs automatiskt varje morgon (05:17 UTC) – finns dagens redan kan du hoppa över knappen.')}
+        'Makrobilden: vilken regim vi är i, hur aktier, räntor, guld och kassa ska viktas, och vilka sektorer som ska över- respektive underviktas. Körs automatiskt varje morgon utom söndag (05:17 UTC) – finns en färsk redan kan du hoppa över knappen.')}
       ${step('pm', 2, '✦ Kör Portföljgenomlysning', `${link('portfolio', 'Min portfölj')} eller inne i en ${link('aifund', 'AI-fond')}`,
         'Ställer innehaven mot senaste CIO-analysen och riskbarometern: vad som ska säljas, minskas, köpas och behållas, målnivå för kassan och vilka bolag portföljen behöver.')}
       ${step('screener', 3, '⚡ Applicera AI:ns filter i Screenern', 'knappen under genomlysningen',
@@ -69,7 +69,8 @@ function aiGuideHtml(here) {
       ${step('deep', 4, '✦ Kör Institutionell Djupanalys', 'knappen på ett triage-kort (eller klicka på ett bolag i listan)',
         `Granskar kandidaten på djupet innan du agerar: vallgrav, kassaflöden, värdering mot 4–5 års historik och djävulens advokat. Utlåtandet (Köp/Avvakta/Sälj) syns sedan på kortet och i listan. Vill du testa idén: <b>+ Modellportfölj</b> lägger aktien i en fiktiv ${link('model', 'modellportfölj')} som följs mot index.`)}
       <div style="margin-top:10px;padding-top:8px;border-top:1px solid var(--border)">
-        <b style="color:var(--text)">Bra att veta:</b> varje AI-steg tar 1–2 minuter och kostar ungefär $0,10–0,30. Allt sparas i
+        <b style="color:var(--text)">Bra att veta:</b> varje AI-steg tar en till flera minuter, längre ju högre tankenivå du valt.
+        <span class="ai-guide-cost">Kostnaden beror på modell och tankenivå. Den visas efter varje körning och samlas i ${link('aicost', 'AI-kostnader')}.</span> Allt sparas i
         ${link('analyses', 'Sparade analyser')} – där finns ⚡-knappen även för äldre genomlysningar. Alla rekommendationer följs upp automatiskt mot index i ${link('track', 'AI:ns träffsäkerhet')}. Analyserna är beslutsunderlag, inte personlig finansiell rådgivning.
       </div>
     </div>
@@ -112,6 +113,10 @@ const cioMineLine = () => cioMine
   ? `<div style="margin-top:3px">Din senaste körning: <b style="color:var(--text2)">${escHtml(cioStamp(cioMine.ts))}</b> · <span class="card-link" style="float:none;margin-left:0" onclick="showCioMine()">visa</span></div>`
   : '';
 
+// Det som inte gick att hämta till underlaget – ska synas utan att man fäller ut analysen.
+const cioMissingLine = missing => Array.isArray(missing) && missing.length
+  ? `<div class="cio-missing" style="margin-top:3px;color:var(--amber)">⚠ Saknat underlag: ${escHtml(missing.join(', '))}</div>` : '';
+
 function showCioMine() {
   if(!cioMine) return;
   cioRunId++;
@@ -129,18 +134,18 @@ async function renderCioCard(force) {
   if(!cloudEnabled || !sb) { sub.textContent = 'Molnet är inte konfigurerat – kör analysen med knappen.'; return; }
   cioDailyAt = Date.now();
   try {
-    const { data, error } = await sb.from('cio_analysis').select('date,analysis,model').order('date', { ascending: false }).limit(1);
+    const { data, error } = await sb.from('cio_analysis').select('date,analysis,model,missing:snapshot->missing_data').order('date', { ascending: false }).limit(1);
     if(error) throw new Error(error.message);
     cioMine = await latestMyCio();
     if(cioMode !== 'daily') return;
     const a = data && data[0];
     if(!a) {
-      sub.innerHTML = 'Ingen daglig analys ännu – motorn skriver en varje morgon (05:17 UTC). Kör en själv med knappen.' + cioMineLine();
+      sub.innerHTML = 'Ingen daglig analys ännu – motorn skriver en varje morgon utom söndag (05:17 UTC). Kör en själv med knappen.' + cioMineLine();
       out.innerHTML = '';
       return;
     }
     const modelShort = a.model ? ' · ' + aiModelName(a.model) : '';
-    sub.innerHTML = `Motorns dagliga analys · ${escHtml(a.date + modelShort)}` + cioMineLine();
+    sub.innerHTML = `Motorns dagliga analys · ${escHtml(a.date + modelShort)}` + cioMissingLine(a.missing) + cioMineLine();
     out.innerHTML = cioHtml(a.analysis);
   } catch(e) {
     cioDailyAt = 0;
@@ -189,6 +194,7 @@ async function runCioNow() {
       loadSignals(false).catch(() => [])
     ]);
     ctx = buildCioContext({ ...market, megatrends, headlines: headlines || [] });
+    if(live()) sub.innerHTML += cioMissingLine(ctx.missing_data);
   } catch(e) {
     if(live()) out.innerHTML = `<div class="error-msg">Kunde inte samla underlaget: ${escHtml(e.message)}</div>`;
     return doneBtn('↻ Försök igen');
@@ -196,18 +202,16 @@ async function runCioNow() {
   status('CIO:n läser av regimen – modellen tänker innan den skriver, det kan ta en minut…');
 
   const pick = await aiPick('app-cio'); // modell + tankenivå: AI-kostnader → Modeller per analys
-  const body = { ...pick.request(32000), system: CIO_SYSTEM_PROMPT, messages: [{ role: 'user', content: cioUserMessage(ctx) }] };
-  const result = await streamMemo(body, { getOut: () => out, live, html: cioHtml });
+  const body = { ...pick.request(AI_LONG_OUTPUT), system: CIO_SYSTEM_PROMPT, messages: [{ role: 'user', content: cioUserMessage(ctx) }] };
+  const result = await streamMemo('app-cio', body, { getOut: () => out, live, html: cioHtml });
   if(result.error) return doneBtn('↻ Försök igen');
-  const text = result.text;
-
-  const costMeta = estimateCostText(pick.model, result.usage);
-  recordAiUsage('cio', pick.model, result.usage);
+  const { text, cost: costMeta } = result;
   const ts = Date.now();
   saveAnalysis({ ts, title: `CIO-analys · taktisk allokering (${ctx.as_of})`, model: pick.model, answer: text, cost: costMeta });
   cioMine = { ts, answer: text };
   if(live()) {
     out.innerHTML = cioHtml(text) +
+      (result.cut ? memoCutHtml('app-cio', body, 'Den kapade analysen sparas, men används inte som direktiv i genomlysningen och triagen.') : '') +
       `<div class="deep-meta">Sparad i Sparade analyser · ${escHtml(costMeta)}${currentUser ? '' : ' · logga in för att kostnaden ska synas i AI-kostnader'}</div>`;
   }
   doneBtn('↻ Kör ny CIO-analys');

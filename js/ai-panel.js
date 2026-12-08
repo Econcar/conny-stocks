@@ -221,7 +221,7 @@ Format: Använd **fetstil** för viktiga punkter. Använd - för punktlistor. H�
     // vilket också håller anslutningen vid liv förbi Cloudflares 100 s-tak.
     const typingBubble = () => { const el = document.getElementById(typingId); return el ? el.querySelector('.msg-bubble') : null; };
     const result = await callClaudeStream(body, partial => { const b = typingBubble(); if(b) b.innerHTML = formatAIText(partial); });
-    const data = result.error ? { error: result.error } : { usage: result.usage };
+    const costMeta = logAiRun(title ? 'analysis' : 'chat', selectedModel, result.usage);
     let reply;
     if(result.error){
       reply = '**API-fel:** ' + (result.error.message || result.error.type || 'okänt fel');
@@ -232,11 +232,9 @@ Format: Använd **fetstil** för viktiga punkter. Använd - för punktlistor. H�
     aiHistory.push({role:'assistant', content: reply});
     const typingEl = document.getElementById(typingId);
     if(typingEl) typingEl.remove();
-    const costMeta = (data && !data.error) ? estimateCostText(selectedModel, data.usage) : '';
-    if(data && !data.error) recordAiUsage(title ? 'analysis' : 'chat', selectedModel, data.usage);
     appendMsg('ai', reply, costMeta);
     // Spara analysen (hoppa över felsvar). Titel från knappen eller frågans början.
-    if(data && !data.error && reply){
+    if(!result.error && reply){
       const t = title || (userMsg.split('\n')[0].slice(0,70) + (userMsg.length > 70 ? '…' : ''));
       saveAnalysis({ ts: Date.now(), title: t, model: selectedModel, answer: reply, cost: costMeta });
     }

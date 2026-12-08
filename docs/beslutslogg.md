@@ -9,6 +9,35 @@ Nyast först. Poster som ångrats stryks inte — de får en rad om vad som ersa
 
 ---
 
+### 2026-12-08 · Appen räknar om multiplar, kapade CIO-analyser sparas inte, luckor i underlaget syns
+
+**Valuta:** när ett bolag rapporterar i en annan valuta än aktien handlas i räknar appen om EV,
+EV/EBITDA, P/S och FCF-yield till handelsvalutan (`shared/valuation.js`). Yahoo delar börsvärdet i
+kronor med EBITDA i dollar, så AstraZeneca i Stockholm fick EV/EBITDA 144,6 i stället för 15,0, och
+talet gick vidare till AI-triagen och djupanalysen. Principen är densamma som 2026-07-11: appen
+räknar, AI:n tolkar. Saknas växelkursen eller ett av talen blir multipeln tom, och underlaget säger
+varför. **Kostnad:** P/B utelämnas för de här bolagen. Yahoos eget kapital per aktie är ibland i
+rapportvalutan och ibland i handelsvalutan, så felet går inte att räkna bort.
+
+**Kapade svar:** motorn sparar en CIO-analys bara om modellen själv avslutat den och sektion 7 finns
+med. Annars ligger den förra kvar, och körningen blir röd i GitHub. Resten av AI-flödet följer den
+senaste analysen, så en hel från i går är bättre än en halv från i dag. I appen sparas även ett kapat
+svar, eftersom du har betalat för det, men en kapad CIO-analys används inte som direktiv. Taket för de
+långa analyserna är 32 000 tokens, och 64 000 på Extra hög och Max, i både appen och motorn. Det gamla
+taket i motorn, 16 000, var nära att nås redan första natten med Sonnet 5.5 (15 246 tokens).
+Kostnaden loggas innan svaret tolkas.
+
+**Luckor:** `missing_data` i CIO-underlaget räknar upp det som inte gick att hämta. Listan visas på
+kortet, loggas av motorn och ska stå som en egen rad i analysen. Amerikansk inflation hade saknats i
+varje analys sedan mitten av november utan att det märktes, och sex av dem tog i stället en siffra ur
+en veckogammal megatrendtext. Instruktionen ligger i användarmeddelandet, systemprompten är orörd.
+
+**Söndagar:** CIO-analysen vilar på söndagen om lördagens körning gick. Lördagens analys har redan
+fredagens stängningskurser. En ny på samma siffror tillför inget, och den 8 november gav den ett annat
+sektorråd än dagen före. **Kostnad:** söndagens nyheter kommer med först på måndagen.
+
+---
+
 ### 2026-12-06 · Supabase startar motorn på exakt tid, priskontroll mot Anthropics prissida
 
 **Starttid:** GitHubs schemaläggning startade 05:17-körningen 9–13 timmar sent. Nu startar Supabase

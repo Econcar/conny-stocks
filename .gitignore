@@ -1,3 +1,5 @@
 node_modules/
 .env
 engine/.env
+# Granskningen av AI-flödet hålls utanför det publika repot (säkerhetskopieras av Google Drive)
+docs/granskning-ai-flodet.md

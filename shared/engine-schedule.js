@@ -11,13 +11,15 @@ const ENGINE_CRON_UTC_MINUTE = 17; // se .github/workflows/engine.yml
 
 // every: standardintervall i dagar (null = har inget eget intervall). ctx: kontexten i
 // ai_usage – senaste raden där räknas som senaste körning tills motorn sparat en egen.
+// needsTrading: hoppa över söndagen när jobbet kördes på lördagen. Lördagens körning har fredagens
+// stängningskurser, och sedan dess har börserna varit stängda – samma siffror ska inte ge ett nytt råd.
 const ENGINE_JOBS = [
   { id: 'news',       label: 'Nyhetstriage',      every: 1, ctx: 'engine-triage',     desc: 'Hämtar nyheter och rapporter och låter AI:n sålla dem till signaler.' },
   { id: 'deep',       label: 'Djupanalys',        every: null,                         desc: 'Starkare modell på de viktigaste nyheterna. Följer nyhetstriagen.' },
   { id: 'earnings',   label: 'Rapportkalender',   every: 1,                            desc: 'Nästa rapportdatum för bolagen. Ingen AI-kostnad.' },
   { id: 'risk',       label: 'Riskbarometer',     every: 1, ctx: 'engine-risk',       desc: 'AI:ns sammanvägning av riskindikatorerna.' },
   { id: 'megatrends', label: 'Megatrender',       every: 7, ctx: 'engine-megatrends', desc: 'AI-analys av megatrenderna, grundad i signalerna.' },
-  { id: 'cio',        label: 'CIO-analys',        every: 1, ctx: 'engine-cio',        desc: 'Taktisk tillgångsallokering.' },
+  { id: 'cio',        label: 'CIO-analys',        every: 1, ctx: 'engine-cio',        needsTrading: true, desc: 'Taktisk tillgångsallokering. Vilar på söndagar, då börserna varit stängda sedan lördagens körning.' },
   { id: 'aifunds',    label: 'AI-fonder',         every: null,                         desc: 'Omvärderar fonderna enligt varje fonds eget intervall.' },
   { id: 'discovery',  label: 'Trendspaning',      every: 7, ctx: 'engine-discovery',  desc: 'AI:n föreslår nya teman att bevaka.' },
 ];
@@ -58,6 +60,8 @@ function engineJobDue(settings, id, now, fallbackLast) {
   if (id === 'deep' && !settings.news.enabled) return { due: false, paused: true, daysLeft: null, last };
   if (s.every_days == null || !last) return { due: true, paused: false, daysLeft: 0, last };
   const age = engineDayDiff(last, now);
+  const job = ENGINE_JOBS.find(j => j.id === id);
+  if (job && job.needsTrading && now.getUTCDay() === 0 && age <= 1) return { due: false, paused: false, daysLeft: Math.max(1, s.every_days - age), last };
   return { due: age >= s.every_days, paused: false, daysLeft: Math.max(0, s.every_days - age), last };
 }
 

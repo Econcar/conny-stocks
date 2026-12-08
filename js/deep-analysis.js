@@ -8,7 +8,6 @@
 // (Yahoo-nyckeltal + 4–5 års bokslutshistorik, makro, riskbarometer, megatrender,
 // nyhetsflöde) och strömmar en investeringspromemoria från Claude direkt under
 // grafen. Resultatet sparas i Sparade analyser och loggas i AI-kostnader.
-// Sonnet 5 – efterträdaren till Sonnet 3.7/3.5, som båda är pensionerade.
 // Modell + tankenivå väljs på AI-kostnader → Modeller per analys (aiPick('app-deep')).
 const DEEP_SYSTEM_PROMPT = `Du är en ledande global makrostrateg och chefsanalytiker på en fundamental hedgefond. 
 Du genomlyser bolag genom att koppla samman geopolitik, makroregimer och kapitalflöden 
@@ -232,7 +231,6 @@ async function buildDeepAnalysisContext(ticker, name) {
     ts.forEach((t, i) => { if(cl[i] != null) monthClose[new Date((t + off) * 1000).toISOString().slice(0, 7)] = cl[i]; });
   }
 
-  const sameCur = !!(f.finCurrency && cur && f.finCurrency === cur);
   const netDebt = (f.debt != null && f.cash != null) ? f.debt - f.cash : null;
   const withBand = (d, band, dec) => { const t = deepTrend(d, dec); return t && band ? { ...t, regime: band(d.price).text } : t; };
   const tnx = spark['^TNX'];
@@ -249,7 +247,7 @@ async function buildDeepAnalysisContext(ticker, name) {
       gross_margin_pct: deepR1(f.grossMargin), operating_margin_pct: deepR1(f.opMargin), profit_margin_pct: deepR1(f.profitMargin),
       revenue_growth_pct: deepR1(f.revenueGrowth), revenue_ttm_mn: deepMn(f.revenue), ebitda_ttm_mn: deepMn(f.ebitda),
       net_income_ttm_mn: deepMn(f.netIncome), operating_cashflow_ttm_mn: deepMn(f.opCashflow), fcf_ttm_mn: deepMn(f.fcf),
-      fcf_yield_pct: (sameCur && f.fcf != null && f.mcap) ? deepR1(f.fcf / f.mcap * 100) : null,
+      fcf_yield_pct: deepR1(f.fcfYield), currency_note: f.currencyNote || null,
       cash_mn: deepMn(f.cash), total_debt_mn: deepMn(f.debt), net_debt_mn: deepMn(netDebt),
       net_debt_to_ebitda: (netDebt != null && f.ebitda > 0) ? deepR2(netDebt / f.ebitda) : null,
       debt_to_equity_pct: deepR1(f.debtToEquity), current_ratio: deepR2(f.currentRatio),
@@ -294,6 +292,7 @@ function deepUserMessage(ctx) {
 
 Om underlaget:
 - Fält som slutar på _mn är belopp i miljoner i bolagets rapportvaluta (financial_currency). Börsvärde, EV och kurser är i handelsvalutan (currency).
+- Skiljer sig valutorna åt är EV, EV/EBITDA, P/S och FCF-yield redan omräknade av plattformen; currency_note visar kursen eller varför ett tal saknas. Räkna inte om dem själv.
 - historical_annual är bolagets räkenskapsår, 4–5 år bakåt (mer historik finns inte). Multiplarna där är beräknade på kursen vid respektive bokslut och är underlaget för 4–5-årssnitten.
 - risk_regime-serierna visar värde, förändring 1 och 3 månader samt läge mot 50-dagarssnitt. HYG är en high yield-kreditfond: fallande HYG = vidgade kreditspreadar.
 - Sektorkollegor ingår inte i underlaget.
@@ -356,12 +355,19 @@ function formatMemo(md) {
   return html;
 }
 
+// Sista raden i en sparad analys som inte blev hel: den nådde längdgränsen, eller modellen avbröt.
+// En sådan CIO-analys går att läsa men används inte som direktiv i nästa steg (latestCioDirective).
+const MEMO_CUT = '_…svaret nådde längdgränsen och kapades._', MEMO_STOPPED = '_…modellen avbröt svaret._';
+const memoIsWhole = text => ![MEMO_CUT, MEMO_STOPPED].some(end => String(text || '').trimEnd().endsWith(end));
+const memoCutHtml = (id, body, lost) => `<div class="error-msg" style="margin-top:12px">${escHtml(aiCutText(id, body) + ' ' + lost)}</div>`;
+
 // Strömmar ett Claude-svar som promemoria in i en container – delas av djupanalysen,
-// CIO-analysen och portföljgenomlysningen. getOut() slås upp vid varje ritning (vyn
-// kan ha ritats om under tiden); live() = false när användaren bytt vy eller startat
-// en ny körning, då ritas inget mer. Fel och tomma svar ritas här. Returnerar
-// { text, usage } (text med ev. kapningsnot) eller { error }.
-async function streamMemo(body, { getOut, live, html = t => `<div class="memo">${formatMemo(t)}</div>` }) {
+// CIO-analysen och portföljgenomlysningen. id = analysen i shared/ai-models.js ('app-cio' …).
+// getOut() slås upp vid varje ritning (vyn kan ha ritats om under tiden); live() = false när
+// användaren bytt vy eller startat en ny körning, då ritas inget mer. Kostnaden loggas här,
+// oavsett hur det gick. Fel och tomma svar ritas här. Returnerar { text, cost, cut } (cut =
+// svaret kapades; texten slutar då med MEMO_CUT) eller { error }.
+async function streamMemo(id, body, { getOut, live, html = t => `<div class="memo">${formatMemo(t)}</div>` }) {
   let latest = '', queued = false, streaming = true;
   const paint = () => {
     queued = false;
@@ -373,21 +379,25 @@ async function streamMemo(body, { getOut, live, html = t => `<div class="memo">$
   };
   const result = await callClaudeStream(body, partial => { latest = partial; if(!queued) { queued = true; requestAnimationFrame(paint); } });
   streaming = false;
+  const cost = logAiRun(aiAnalysis(id).ctx, body.model, result.usage);
 
   const out = getOut(), show = live() && out;
+  const paid = cost ? `<div class="deep-meta">${escHtml(cost)}</div>` : '';
+  const cut = result.stop_reason === 'max_tokens';
   let text = (result.text || '').trim();
   if(result.error) {
     if(show) out.innerHTML = (text ? html(text) : '') +
-      `<div class="error-msg" style="margin-top:12px">API-fel: ${escHtml(result.error.message || result.error.type || 'okänt fel')}</div>`;
+      `<div class="error-msg" style="margin-top:12px">API-fel: ${escHtml(result.error.message || result.error.type || 'okänt fel')}</div>${paid}`;
     return { error: result.error };
   }
   if(!text) {
-    if(show) out.innerHTML = `<div class="error-msg">Tomt svar från modellen${result.stop_reason ? ' (' + escHtml(result.stop_reason) + ')' : ''}. Försök igen.</div>`;
+    if(show) out.innerHTML = (cut ? memoCutHtml(id, body, 'Modellen hann inte börja skriva.')
+      : `<div class="error-msg">Tomt svar från modellen${result.stop_reason ? ' (' + escHtml(result.stop_reason) + ')' : ''}. Försök igen.</div>`) + paid;
     return { error: { message: 'tomt svar' } };
   }
-  if(result.stop_reason === 'max_tokens') text += '\n\n_…svaret nådde längdgränsen och kapades._';
-  else if(result.stop_reason === 'refusal') text += '\n\n_…modellen avbröt svaret._';
-  return { text, usage: result.usage };
+  if(cut) text += '\n\n' + MEMO_CUT;
+  else if(result.stop_reason === 'refusal') text += '\n\n' + MEMO_STOPPED;
+  return { text, cost, cut };
 }
 
 // Statusrad med spinner medan underlaget samlas / modellen tänker.
@@ -398,9 +408,16 @@ const memoStatus = (out, txt) => { if(out) out.innerHTML = `<div class="deep-sta
 let deepRunId = 0;
 function resetDeepAnalysis(show) {
   deepRunId++;
+  if(show) showDeepModel();
   const card = document.getElementById('d-deep-card'); if(card) card.style.display = show ? '' : 'none';
   const out = document.getElementById('d-deep-out'); if(out) { out.style.display = 'none'; out.innerHTML = ''; }
   const btn = document.getElementById('d-deep-btn'); if(btn) { btn.disabled = false; btn.textContent = '✦ Kör Institutionell Djupanalys'; }
+}
+
+// Modellen och tankenivån som knappen kommer att köra, så att man ser det innan man trycker.
+async function showDeepModel() {
+  const p = await aiPick('app-deep'), el = document.getElementById('d-deep-model');
+  if(el) el.textContent = `${aiModelName(p.model)}, ${aiEffortOptions(p.model).length ? 'tankenivå ' : ''}${aiEffortText(p.model, p.effort).toLowerCase()} · `;
 }
 
 async function runDeepAnalysis() {
@@ -427,13 +444,10 @@ async function runDeepAnalysis() {
   status('Analytikern går igenom underlaget – modellen tänker innan den skriver, det kan ta en minut…');
 
   const pick = await aiPick('app-deep');
-  const body = { ...pick.request(32000), system: DEEP_SYSTEM_PROMPT, messages: [{ role: 'user', content: deepUserMessage(ctx) }] };
-  const result = await streamMemo(body, { getOut: () => out, live });
+  const body = { ...pick.request(AI_LONG_OUTPUT), system: DEEP_SYSTEM_PROMPT, messages: [{ role: 'user', content: deepUserMessage(ctx) }] };
+  const result = await streamMemo('app-deep', body, { getOut: () => out, live });
   if(result.error) return doneBtn('↻ Försök igen');
-  const text = result.text;
-
-  const costMeta = estimateCostText(pick.model, result.usage);
-  recordAiUsage('deep_analysis', pick.model, result.usage);
+  const { text, cost: costMeta } = result;
   const c = ctx.company;
   const kurs = c.price != null ? `${fmtSekNum(c.price, 2)} ${c.currency || ''}`.trim() : 'kurs okänd';
   const deepTitle = `Institutionell djupanalys: ${name} (${ticker}) @ ${kurs}`;
@@ -445,6 +459,7 @@ async function runDeepAnalysis() {
 
   if(live()) {
     out.innerHTML = `<div class="memo">${formatMemo(text)}</div>
+      ${result.cut && !(dec && dec.action) ? memoCutHtml('app-deep', body, 'Utlåtandet i slutet saknas, så analysen följs inte upp i AI:ns träffsäkerhet.') : ''}
       <div class="deep-meta">Sparad i Sparade analyser · kurs vid analys ${escHtml(kurs)} · ${escHtml(costMeta)}${currentUser ? '' : ' · logga in för att kostnaden ska synas i AI-kostnader'}</div>`;
   }
   doneBtn('↻ Kör ny djupanalys');

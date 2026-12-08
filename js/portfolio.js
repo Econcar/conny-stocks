@@ -817,7 +817,8 @@ function cioConclusions(text) {
   return (keep.length ? keep.join('\n\n') : text || '').trim();
 }
 
-// Senaste CIO-analysen – motorns dagliga eller din egen knappkörning, den nyaste vinner.
+// Senaste hela CIO-analysen – motorns dagliga eller din egen knappkörning, den nyaste vinner.
+// Egna körningar som kapades eller avbröts hoppas över: sektorerna och Sverige-avsnittet ligger sist.
 async function latestCioDirective() {
   const cands = [];
   if(cloudEnabled && sb) {
@@ -827,12 +828,13 @@ async function latestCioDirective() {
     } catch(e) {}
     if(currentUser) {
       try {
-        const { data } = await sb.from('analyses').select('created_at,answer').like('title', 'CIO-analys%').order('created_at', { ascending: false }).limit(1);
-        if(data && data[0]) cands.push({ source: 'din senaste CIO-körning', ts: new Date(data[0].created_at).getTime(), text: data[0].answer });
+        const { data } = await sb.from('analyses').select('created_at,answer').like('title', 'CIO-analys%').order('created_at', { ascending: false }).limit(5);
+        const a = (data || []).find(r => memoIsWhole(r.answer));
+        if(a) cands.push({ source: 'din senaste CIO-körning', ts: new Date(a.created_at).getTime(), text: a.answer });
       } catch(e) {}
     }
   }
-  const local = aiAnalyses.find(a => (a.title || '').startsWith('CIO-analys'));
+  const local = aiAnalyses.find(a => (a.title || '').startsWith('CIO-analys') && memoIsWhole(a.answer));
   if(local) cands.push({ source: 'din senaste CIO-körning', ts: local.ts, text: local.answer });
   const best = cands.filter(c => c.text).sort((a, b) => b.ts - a.ts)[0];
   if(!best) return null;
@@ -986,12 +988,11 @@ async function runPortfolioReview(kind, fundId) {
     : 'Ingen CIO-analys hittades – genomlysningen körs mot riskbarometern. Kör CIO-analysen på Översikt först för ett skarpare direktiv. Modellen tänker…');
 
   const pick = await aiPick('app-portfolio');
-  const body = { ...pick.request(32000), system: PM_SYSTEM_PROMPT, messages: [{ role: 'user', content: pmUserMessage(ctx) }] };
-  const result = await streamMemo(body, { getOut, live });
+  const body = { ...pick.request(AI_LONG_OUTPUT), system: PM_SYSTEM_PROMPT, messages: [{ role: 'user', content: pmUserMessage(ctx) }] };
+  const result = await streamMemo('app-portfolio', body, { getOut, live });
   if(result.error) return setBtn(false, '↻ Försök igen');
 
-  const costMeta = estimateCostText(pick.model, result.usage);
-  recordAiUsage('portfolio_review', pick.model, result.usage);
+  const costMeta = result.cost;
   const title = kind === 'fund' ? `Portföljgenomlysning · ${isModelFund(fund) ? 'Modellportfölj' : 'AI-fond'}: ${fund.name}` : PM_TITLE_PORTFOLIO;
   saveAnalysis({ ts: Date.now(), title, model: pick.model, answer: result.text, cost: costMeta });
   // Åtgärderna till beslutsloggen (AI:ns träffsäkerhet). Kursen hämtas av recordDecisions,
@@ -1006,7 +1007,9 @@ async function runPortfolioReview(kind, fundId) {
   if(live() && out) {
     const cio = ctx.cio_directive ? `CIO-direktiv: ${ctx.cio_directive.source} (${ctx.cio_directive.date})` : 'utan CIO-direktiv';
     out.innerHTML = `<div class="memo">${formatMemo(result.text)}</div>
-      ${screenerPanelHtml(result.text, 'pm-live') || '<div class="deep-meta" style="border:none">Modellen skickade ingen giltig screener-konfiguration.</div>'}
+      ${screenerPanelHtml(result.text, 'pm-live') || (result.cut
+        ? memoCutHtml('app-portfolio', body, 'Screenerfiltren i slutet saknas' + (Array.isArray(decs) ? '.' : ', och åtgärderna följs inte upp i AI:ns träffsäkerhet.'))
+        : '<div class="deep-meta" style="border:none">Modellen skickade ingen giltig screener-konfiguration.</div>')}
       <div class="deep-meta">Sparad i Sparade analyser · ${escHtml(cio)} · ${escHtml(costMeta)}${currentUser ? '' : ' · logga in för att kostnaden ska synas i AI-kostnader'}</div>`;
   }
   setBtn(false, '↻ Kör ny genomlysning');

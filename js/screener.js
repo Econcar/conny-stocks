@@ -497,11 +497,11 @@ function triageData(q, f) {
     market_cap_bn: q.marketCap != null ? deepR1(q.marketCap / 1e9) : null,
     pe_ttm: deepR1(q.trailingPE), pe_forward: deepR1(q.forwardPE), ev_ebitda: deepR1(f.evEbitda),
     roe_pct: deepR1(f.roe), operating_margin_pct: deepR1(f.opMargin), revenue_growth_pct: deepR1(f.revenueGrowth),
-    fcf_mn: deepMn(f.fcf),
-    fcf_yield_pct: (f.fcf != null && f.mcap && f.finCurrency && f.finCurrency === cur) ? deepR1(f.fcf / f.mcap * 100) : null,
+    fcf_mn: deepMn(f.fcf), fcf_yield_pct: deepR1(f.fcfYield),
     net_debt_to_ebitda: (netDebt != null && f.ebitda > 0) ? deepR2(netDebt / f.ebitda) : null,
     dividend_yield_pct: deepR2(f.div), chg_52w_pct: deepR1(q.fiftyTwoWeekChangePercent),
-    price: q.regularMarketPrice != null ? q.regularMarketPrice : null
+    price: q.regularMarketPrice != null ? q.regularMarketPrice : null,
+    ...(f.evEbitda == null && f.currencyNote ? { currency_note: f.currencyNote } : {}) // varför EV/EBITDA saknas
   };
 }
 
@@ -707,6 +707,7 @@ async function runTriage() {
 Om underlaget:
 - gross_list är bolagen som matchar filtren (${gross.length} st). Välj bara bland dem och ange ticker exakt som i listan.
 - Fält som slutar på _mn är belopp i miljoner i bolagets rapportvaluta; market_cap_bn är miljarder i handelsvalutan.
+- Multiplar och yield är jämförbara mellan bolagen: plattformen har räknat om dem när ett bolag rapporterar i en annan valuta än aktien handlas i. currency_note säger varför ett sådant tal saknas.
 - cio_directive är slutsatserna ur den senaste CIO-analysen. Är den null finns ingen – välj då utifrån nyckeltalen.
 - null betyder att datan saknas. Hitta inte på siffror.
 
@@ -714,22 +715,22 @@ Om underlaget:
 ${JSON.stringify({ cio_directive: cio, gross_list: gross }, null, 1)}
 </underlag>`;
   const pick = await aiPick('app-screener');
-  const result = await callClaudeStream({ ...pick.request(32000), system: triageSystemPrompt(target),
-    messages: [{ role: 'user', content: user }] });
-  if(result.error) return fail('API-fel: ' + escHtml(result.error.message || result.error.type || 'okänt fel'));
+  const body = { ...pick.request(AI_LONG_OUTPUT), system: triageSystemPrompt(target), messages: [{ role: 'user', content: user }] };
+  const result = await callClaudeStream(body);
+  const costMeta = logAiRun('screener_triage', pick.model, result.usage); // även ett oläsbart svar har kostat
+  const paid = costMeta ? `<div style="margin-top:6px;font-family:var(--mono);font-size:11px">${escHtml(costMeta)}</div>` : '';
+  if(result.error) return fail('API-fel: ' + escHtml(result.error.message || result.error.type || 'okänt fel') + paid);
 
   const raw = parseTriageResult(result.text);
-  if(!raw) return fail(`AI:n svarade inte med ett giltigt urval${result.stop_reason === 'max_tokens' ? ' (svaret kapades)' : ''}. Försök igen.`);
+  if(!raw) return fail((result.stop_reason === 'max_tokens' ? escHtml(aiCutText('app-screener', body)) : 'AI:n svarade inte med ett giltigt urval. Försök igen.') + paid);
   const byTicker = new Map(gross.map(g => [g.ticker.toUpperCase(), g]));
   const seen = new Set();
   const picks = raw.map(p => ({ ...p, data: byTicker.get(String(p.ticker || '').trim().toUpperCase()) }))
     .filter(p => p.data && !seen.has(p.data.ticker) && seen.add(p.data.ticker))
     .map(p => ({ ...p, ticker: p.data.ticker }))
     .slice(0, target);
-  if(!picks.length) return fail('AI:ns urval matchade inga bolag i bruttolistan. Försök igen.');
+  if(!picks.length) return fail('AI:ns urval matchade inga bolag i bruttolistan. Försök igen.' + paid);
 
-  const costMeta = estimateCostText(pick.model, result.usage);
-  recordAiUsage('screener_triage', pick.model, result.usage);
   const note = picks.length < target ? `AI:n levererade ${picks.length} giltiga bolag av ${target} begärda (övriga fanns inte i bruttolistan).` : '';
   saveAnalysis({ ts: Date.now(), title: `AI-triage: ${picks.length} av ${gross.length} bolag (${filters})`, model: pick.model, cost: costMeta,
     answer: `### AI-triage: ${picks.length} av ${gross.length} bolag\nFilter: ${filters} · ${cio ? `CIO-direktiv: ${cio.source} (${cio.date})` : 'utan CIO-direktiv'}\n\n` +

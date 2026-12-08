@@ -97,6 +97,20 @@ const CIO_SYMBOLS = {
   equities:    { '^GSPC': 'sp500', '^IXIC': 'nasdaq', '^OMX': 'omxs30', 'EEM': 'msci_em_eem', 'BTC-USD': 'bitcoin_usd' }
 };
 
+// Fälten i underlaget som hämtas från en källa, med namn för kortet och texten. Uträknade fält
+// (räntekurvor, kvoter, realränta) står inte här: saknas ett av dem saknas också något av dessa.
+const CIO_FIELD_NAMES = {
+  fed_funds_target_pct: 'Feds styrränta', riksbank_policy_rate_pct: 'Riksbankens styrränta', ecb_main_refi_rate_pct: 'ECB:s styrränta',
+  us_cpi_yoy_pct: 'USA:s inflation (KPI)', us_core_cpi_yoy_pct: 'USA:s kärninflation', se_kpif_yoy_pct: 'svensk inflation (KPIF)',
+  se_tbill_1m_pct: 'svensk statsskuldväxel 1 mån', se_tbill_3m_pct: 'svensk statsskuldväxel 3 mån', se_tbill_6m_pct: 'svensk statsskuldväxel 6 mån',
+  se_gov_2y_pct: 'svensk statsobligation 2 år', se_gov_5y_pct: 'svensk statsobligation 5 år', se_gov_10y_pct: 'svensk statsobligation 10 år',
+  us_3m_tbill_pct: 'USA:s 3-månadersränta', us_10y_pct: 'USA:s 10-årsränta', us_30y_pct: 'USA:s 30-årsränta',
+  usd_index_dxy: 'dollarindex', eurusd: 'EUR/USD', usdsek: 'USD/SEK', eursek: 'EUR/SEK',
+  brent_usd: 'Brentolja', gold_usd_oz: 'guld', silver_usd_oz: 'silver', copper_usd_lb: 'koppar',
+  vix: 'VIX', vxn: 'VXN', skew: 'SKEW', hyg_high_yield_etf: 'high yield-kredit (HYG)', ief_7_10y_treasury_etf: 'statsobligationer 7–10 år (IEF)',
+  sp500: 'S&P 500', nasdaq: 'Nasdaq', omxs30: 'OMXS30', msci_em_eem: 'tillväxtmarknader (EEM)', bitcoin_usd: 'bitcoin'
+};
+
 const cioRound = (v, dec) => (v == null || !isFinite(v)) ? null : Math.round(v * 10 ** dec) / 10 ** dec;
 
 // Spark-svar → { sym: { price, closes } } (6 mån dagsdata).
@@ -200,7 +214,20 @@ function cioHeadlines(items, max = 15, days = 5) {
   }));
 }
 
-// Det strukturerade underlaget som skickas till modellen.
+// Vad som inte gick att hämta, i klartext. Tom lista = underlaget är komplett.
+function cioMissingData(ctx) {
+  const out = [];
+  for (const group of Object.values(ctx)) {
+    if (!group || typeof group !== 'object' || Array.isArray(group)) continue;
+    for (const [key, v] of Object.entries(group)) if (v == null && CIO_FIELD_NAMES[key]) out.push(CIO_FIELD_NAMES[key]);
+  }
+  if (!ctx.megatrends.length) out.push('megatrender');
+  if (!ctx.headlines.length) out.push('nyhetsrubriker');
+  return out;
+}
+
+// Det strukturerade underlaget som skickas till modellen. missing_data följer med till motorns logg,
+// till snapshot i cio_analysis och till CIO-kortet – en lucka ska synas, inte bara bli null.
 function buildCioContext({ spark = {}, rates = {}, macro = {}, megatrends = [], headlines = [] }) {
   const group = (g, fn) => Object.fromEntries(Object.entries(g).map(([sym, key]) => [key, fn(spark[sym], sym)]));
   const tnx = spark['^TNX'], irx = spark['^IRX'];
@@ -209,7 +236,7 @@ function buildCioContext({ spark = {}, rates = {}, macro = {}, megatrends = [], 
   const seRate = k => se[k] ? { value: cioRound(se[k].rate, 2), as_of: se[k].date || null } : null;
   const seTb3 = se.tbill_3m ? se.tbill_3m.rate : null, se10 = se.gov_10y ? se.gov_10y.rate : null;
   const kpif = macro.se_kpif ? macro.se_kpif.value : null;
-  return {
+  const ctx = {
     as_of: new Date().toISOString().slice(0, 10),
     central_banks_and_inflation: {
       fed_funds_target_pct: rates.fed ? { low: rates.fed.low, high: rates.fed.high, effr: rates.fed.effr, as_of: rates.fed.date || null } : null,
@@ -241,6 +268,7 @@ function buildCioContext({ spark = {}, rates = {}, macro = {}, megatrends = [], 
     megatrends: (megatrends || []).map(m => ({ theme: m.name, date: m.date || null, summary: (m.analysis || '').slice(0, 500) })),
     headlines: cioHeadlines(headlines)
   };
+  return { ...ctx, missing_data: cioMissingData(ctx) };
 }
 
 function cioUserMessage(ctx) {
@@ -256,13 +284,25 @@ Om underlaget:
 - copper_gold_ratio_x1000 = kopparpris (USD/lb) / guldpris (USD/oz) × 1000. Stigande kvot = konjunkturoptimism, fallande = flykt till säkerhet.
 - hyg_ief_ratio = high yield-kredit (HYG) / medellånga statsobligationer (IEF). Fallande kvot = vidgade kreditspreadar.
 - headlines är AI-triagerade nyheter från de senaste dagarna (impact 0–1 = bedömd kurspåverkan). megatrends är plattformens senaste temaanalyser.
-- null eller saknade fält betyder att datan inte gick att hämta. Hitta inte på siffror för dem, säg att de saknas.
+- null eller saknade fält betyder att datan inte gick att hämta. Hitta inte på siffror för dem, säg att de saknas.${ctx.missing_data.length ? `
+- missing_data räknar upp det som saknas i dag. Skriv en egen rad i sektion 2 som börjar med "**Saknat underlag:**" och nämner allt i listan. Ersätt det inte med siffror ur megatrends eller headlines, som kan vara en vecka gamla.` : ''}
 
 <underlag>
 ${JSON.stringify(ctx, null, 1)}
 </underlag>`;
 }
 
+// Är svaret en hel analys? null = ja, annars vad som är fel. Sektion 7 (Så gör du i Sverige) ligger
+// sist, så den saknas när modellen slutat i förtid.
+function cioFault(text, stopReason) {
+  if (stopReason === 'max_tokens') return 'svaret kapades av längdgränsen';
+  if (stopReason !== 'end_turn') return `modellen slutade i förtid (${stopReason || 'okänd orsak'})`;
+  if (!String(text || '').trim()) return 'tomt svar från modellen';
+  if (!/^(?:#{1,6}|\*\*)\s*(?:7[.):]?\s|.*Så gör du i Sverige)/mi.test(text)) return 'sektion 7 saknas i svaret';
+  return null;
+}
+
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { CIO_MODEL, CIO_SYSTEM_PROMPT, CIO_SYMBOLS, cioGatherMarketData, buildCioContext, cioUserMessage, cioHeadlines };
+  module.exports = { CIO_MODEL, CIO_SYSTEM_PROMPT, CIO_SYMBOLS, CIO_FIELD_NAMES, cioGatherMarketData, buildCioContext, cioUserMessage,
+    cioHeadlines, cioFault };
 }

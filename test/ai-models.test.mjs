@@ -49,6 +49,16 @@ test('max_tokens får luft för tänkandet', () => {
   assert.equal(M.aiMaxTokens('claude-sonnet-4-6', 1024), 1024);                       // tänker bara med effort
 });
 
+// 2026-12-07: appens fyra analyser gick på Opus 5.5 Max med samma tak (32 000) som på Hög.
+test('max_tokens: Extra hög och Max får dubbla utrymmet, aldrig mer än modellen tar emot', () => {
+  for (const effort of ['xhigh', 'max']) assert.equal(M.aiMaxTokens('claude-opus-5-5', M.AI_LONG_OUTPUT, effort), 64000, effort);
+  for (const effort of [null, 'low', 'medium', 'high']) assert.equal(M.aiMaxTokens('claude-opus-5-5', M.AI_LONG_OUTPUT, effort), 32000, String(effort));
+  assert.equal(M.aiMaxTokens('claude-haiku-4-5', 100000), 64000);                      // Haiku 4.5 tar högst 64 000
+  assert.equal(M.aiMaxTokens('claude-opus-5-5', 100000, 'max'), M.AI_MAX_OUTPUT);
+  for (const m of M.AI_MODELS) for (const e of [null, ...m.efforts])
+    assert.ok(M.aiMaxTokens(m.id, M.AI_LONG_OUTPUT, e) <= (m.maxOut || M.AI_MAX_OUTPUT), m.id + ' ' + e);
+});
+
 test('val: standard, eget val, ogiltigt val faller tillbaka', () => {
   const def = M.aiChoicesMerge(null);
   assert.deepEqual(def.news, { model: 'claude-haiku-4-5', effort: null, chosen: false });

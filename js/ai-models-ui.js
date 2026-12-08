@@ -110,10 +110,20 @@ const aiEffortText = (model, effort) => {
   return AI_EFFORT_LABELS[effort || m.defaultEffort] + (effort ? '' : ' (standard)');
 };
 
+// Vad som hände när ett svar nådde längdgränsen, och vad man gör åt det. Att bara köra igen kostar
+// lika mycket och kapas troligen på samma ställe. body = anropet (modell, max_tokens, tankenivå).
+function aiCutText(id, body){
+  const effort = (body.output_config && body.output_config.effort) || null;
+  return `Svaret kapades vid längdgränsen (${fmtSekNum(body.max_tokens, 0)} tokens, tänkandet inräknat). ` +
+    `Välj ${aiEffortOptions(body.model).length ? 'en lägre tankenivå' : 'en annan modell'} för ${aiAnalysis(id).label} under ` +
+    `AI-kostnader → Modeller per analys innan du kör igen (nu ${aiModelName(body.model)}, ${aiEffortText(body.model, effort).toLowerCase()}).`;
+}
+
 // Snittkostnad per körning (motorn: per dag, appen: per anrop) ur kostnadsloggen,
-// omräknad till vald modell. null = inga körningar i perioden.
-function aiRunCostEstimate(a, model){
-  const rows = (typeof aiCostLastRows !== 'undefined' && aiCostLastRows || []).filter(r => r.context === a.ctx);
+// omräknad till vald modell. null = inga körningar i perioden. log = rader ur ai_usage
+// (utelämnas på AI-kostnader: då gäller raderna i vald period).
+function aiRunCostEstimate(a, model, log){
+  const rows = (log || (typeof aiCostLastRows !== 'undefined' && aiCostLastRows) || []).filter(r => r.context === a.ctx);
   if(!rows.length) return null;
   const groups = {};
   rows.forEach((r, i) => { const k = a.where === 'motor' ? String(r.created_at).slice(0, 10) : i; (groups[k] = groups[k] || []).push(r); });
@@ -130,6 +140,26 @@ function aiRunCostEstimate(a, model){
   }, 0) / runs.length;
   const actual = rows.reduce((s, r) => s + (+r.cost_usd || 0), 0) / runs.length;
   return { usd: perRun, actual, runs: runs.length };
+}
+
+// Guiden "Så kör du AI-analyserna" (dashboard.js): vad stegen brukar kosta dig. Snittet av dina
+// senaste körningar per analys, omräknat till modellen som är vald nu. Hämtas när guiden fälls ut.
+// Kostnadsloggen kräver inloggning – annars, och innan första körningen, står standardtexten kvar.
+async function fillGuideCosts(guide){
+  const out = guide.querySelector('.ai-guide-cost');
+  if(!out || !cloudEnabled || !sb || !currentUser) return;
+  try {
+    const steps = ['app-cio', 'app-portfolio', 'app-screener', 'app-deep'].map(aiAnalysis);
+    const { choices } = await aiChoicesLoad();
+    const costs = await Promise.all(steps.map(async a => {
+      const { data } = await sb.from('ai_usage').select('created_at,context,model,input_tokens,output_tokens,cache_read_tokens,cache_create_tokens,web_searches,cost_usd')
+        .eq('context', a.ctx).order('created_at', { ascending: false }).limit(10);
+      const est = aiRunCostEstimate(a, choices[a.id].model, data || []);
+      return est && `${a.label} ${aiUsd(est.usd)}`;
+    }));
+    const known = costs.filter(Boolean);
+    if(known.length) out.textContent = `Dina senaste körningar kostade i snitt: ${known.join(', ')} (omräknat till modellerna du valt nu).`;
+  } catch(e){ /* standardtexten står kvar */ }
 }
 
 // Modellkollen (motorn, engine/lib/models-check.js): nya och försvunna Claude-modeller.

@@ -53,6 +53,23 @@ test('paus: enskilt jobb, hela motorn och djupanalys när nyhetstriagen är av',
   assert.equal(engineJobDue(s, 'deep', at(2)).paused, true);
 });
 
+// Lördagens körning har fredagens stängning. På söndagen är marknadsdatan oförändrad, och en ny
+// analys på samma siffror gav bara ett annat råd. 2026-11-07 är en lördag.
+test('CIO-analysen vilar på söndagar, men bara om lördagens körning gick', () => {
+  const sat = at(7, 5, 20).toISOString(), fri = at(6, 5, 20).toISOString();
+  const cio = (last, extra = {}) => engineSettingsMerge([{ id: 'cio', last_run_at: last, ...extra }]);
+  assert.equal(engineJobDue(cio(fri), 'cio', at(7, 5, 17)).due, true);                      // lördag: fredagens stängning är ny
+  const sunday = engineJobDue(cio(sat), 'cio', at(8, 5, 17));
+  assert.deepEqual([sunday.due, sunday.paused, sunday.daysLeft], [false, false, 1]);
+  assert.equal(engineJobDue(cio(fri), 'cio', at(8, 5, 17)).due, true);                      // lördagen föll → söndagen tar igen den
+  assert.equal(engineJobDue(cio(null), 'cio', at(8, 5, 17), sat).due, false);               // reserv från ai_usage
+  assert.equal(engineJobDue(cio(sat), 'cio', at(9, 5, 17)).due, true);                      // måndag
+  assert.equal(engineJobDue(cio(sat, { every_days: 2 }), 'cio', at(9, 5, 17)).due, true);
+  assert.equal(engineNextRun(cio(sat), 'cio', at(7, 12)).toISOString(), at(9, 5, 17).toISOString());
+  const risk = engineSettingsMerge([{ id: 'risk', last_run_at: sat }]);
+  assert.equal(engineJobDue(risk, 'risk', at(8, 5, 17)).due, true);                         // övriga jobb som förut
+});
+
 test('nästa körning: nästa dygnsstart då jobbet är dags', () => {
   const s = engineSettingsMerge([{ id: 'megatrends', last_run_at: at(1, 6, 10).toISOString() }, { id: 'risk', last_run_at: at(1, 6, 5).toISOString() }]);
   // motorns ordinarie start är 05:17 UTC (engine.yml)

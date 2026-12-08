@@ -2,9 +2,11 @@
 // geopolitik, sektorer, svart svan). Samma systemprompt och underlag som knappen
 // på Översikt – båda hämtar från ../../shared/cio.js. Marknadsdatan tas via
 // appens egna /api-proxys (samma siffror som i appen, och FRED-nyckeln ligger
-// redan i Cloudflare). Sparas i cio_analysis, en rad per dag.
+// redan i Cloudflare). Sparas i cio_analysis, en rad per dag – men bara om den är hel: resten av
+// AI-flödet följer den senaste analysen, så då är gårdagens hela bättre än dagens halva.
 
-const { CIO_MODEL, CIO_SYSTEM_PROMPT, cioGatherMarketData, buildCioContext, cioUserMessage } = require('../../shared/cio');
+const { CIO_MODEL, CIO_SYSTEM_PROMPT, cioGatherMarketData, buildCioContext, cioUserMessage, cioFault } = require('../../shared/cio');
+const { AI_LONG_OUTPUT } = require('../../shared/ai-models');
 const { synthesize } = require('./anthropic');
 const { upsertCioAnalysis, latestMegatrends, recentSignals } = require('./store');
 
@@ -19,13 +21,14 @@ async function runCioAnalysis() {
   if (!Object.keys(market.spark).length) throw new Error(`ingen marknadsdata från ${APP_URL}/api/yahoo`);
 
   const ctx = buildCioContext({ ...market, megatrends, headlines: signals });
-  // Icke-strömmande anrop: effort "medium" håller tänkandet (och svarstiden) nere,
-  // och 16000 ger gott om rum för tänkande + promemoria (max_tokens gäller båda).
-  // Modellen kan bytas i appen (AI-kostnader → Modeller per analys) – spara den som användes.
-  const { text, model } = await synthesize(cioUserMessage(ctx), {
-    model: process.env.ENGINE_CIO_MODEL || CIO_MODEL, system: CIO_SYSTEM_PROMPT, maxTokens: 16000, effort: 'medium', context: 'engine-cio'
+  if (ctx.missing_data.length) console.error(`  CIO: underlaget saknar ${ctx.missing_data.join(', ')}`);
+  // Samma utrymme som knappen i appen: modell och tankenivå väljs där (AI-kostnader → Modeller per
+  // analys), och max_tokens ska räcka till både tänkandet och promemorian på alla nivåer.
+  const { text, model, stop_reason } = await synthesize(cioUserMessage(ctx), {
+    model: process.env.ENGINE_CIO_MODEL || CIO_MODEL, system: CIO_SYSTEM_PROMPT, maxTokens: AI_LONG_OUTPUT, effort: 'medium', context: 'engine-cio'
   });
-  if (!text) throw new Error('tomt svar från modellen');
+  const fault = cioFault(text, stop_reason);
+  if (fault) throw new Error(`${fault} – dagens analys sparas inte, den förra ligger kvar`);
   await upsertCioAnalysis({ date: ctx.as_of, analysis: text, snapshot: ctx, model });
   return { date: ctx.as_of, model, symbols: Object.keys(market.spark).length, headlines: ctx.headlines.length };
 }

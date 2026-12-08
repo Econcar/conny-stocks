@@ -222,7 +222,25 @@ async function fetchYahoo(url) {
   return await r.json();
 }
 
-// Live fundamenta för valfri ticker via quoteSummary-proxyn.
+// Växelkurser (enheter per dollar) för bolag som rapporterar i en annan valuta än aktien handlas i.
+// Dollarkursen finns hos Yahoo för alla de här valutorna; kronkursen saknas för t.ex. CNY och INR.
+// En hämtning räcker för hela triagen (upp till 150 bolag) och gäller i en timme.
+const FUND_FX_CCYS = ['SEK', 'EUR', 'GBP', 'DKK', 'NOK', 'CHF', 'CAD', 'JPY', 'PLN', 'ILS', 'HKD', 'AUD', 'ZAR', 'CNY', 'TWD', 'KRW', 'INR', 'BRL', 'MXN', 'SGD']; // max 20 per spark-fråga
+let fundFxCache = null; // { until, rates: Promise<{ USD: 1, SEK: 10.3, … }> }
+function fundFxRates() {
+  if(fundFxCache && Date.now() < fundFxCache.until) return fundFxCache.rates;
+  const cache = fundFxCache = { until: Date.now() + 3600000 };
+  cache.rates = fetchSparkData(FUND_FX_CCYS.map(c => c + '=X'), '5d').catch(() => ({})).then(d => {
+    const got = FUND_FX_CCYS.filter(c => d[c + '=X'] && d[c + '=X'].price > 0);
+    if(!got.length) cache.until = Date.now() + 60000; // misslyckades – försök igen om en minut
+    return Object.fromEntries([['USD', 1], ...got.map(c => [c, d[c + '=X'].price])]);
+  });
+  return cache.rates;
+}
+
+// Live fundamenta för valfri ticker via quoteSummary-proxyn. ev, evEbitda, ps, pb och fcfYield är
+// räknade i handelsvalutan (shared/valuation.js); revenue, cash, debt, fcf, ebitda m.fl. är belopp
+// i rapportvalutan (finCurrency).
 async function fetchFundamentals(ticker) {
   try {
     const r = await fetch(`/api/quote?symbol=${encodeURIComponent(ticker)}`);
@@ -234,7 +252,7 @@ async function fetchFundamentals(ticker) {
     const raw = o => (o && typeof o.raw === 'number') ? o.raw : null;
     const pct1 = o => raw(o) != null ? raw(o) * 100 : null;
     const dy = raw(sd.dividendYield);
-    return {
+    const f = {
       summary: res, // råsvaret – "Visa senaste triagen" bygger screenerns rader ur det
       pe: raw(sd.trailingPE),
       forwardPe: raw(sd.forwardPE) != null ? raw(sd.forwardPE) : raw(ks.forwardPE),
@@ -265,8 +283,8 @@ async function fetchFundamentals(ticker) {
       netIncome: raw(ks.netIncomeToCommon),
       sharesOut: raw(ks.sharesOutstanding),
       // Rapportvalutan kan skilja sig från handelsvalutan (t.ex. USD-rapporterande
-      // bolag på Stockholmsbörsen) – då går FCF/börsvärde inte att dela rakt av.
-      finCurrency: fd.financialCurrency || null,
+      // bolag på Stockholmsbörsen) – multiplarna räknas då om nedan.
+      finCurrency: fd.financialCurrency ? normPriceCurrency(fd.financialCurrency).ccy : null,
       targetMean: raw(fd.targetMeanPrice),
       targetHigh: raw(fd.targetHighPrice),
       targetLow: raw(fd.targetLowPrice),
@@ -291,6 +309,9 @@ async function fetchFundamentals(ticker) {
                  netto: raw(n.netInfoShares), kopAntal: raw(n.buyInfoCount), saljAntal: raw(n.sellInfoCount) };
       })()
     };
+    const trade = normPriceCurrency(f.currency);
+    const mixed = f.finCurrency && trade.ccy && f.finCurrency !== trade.ccy;
+    return Object.assign(f, tradingMultiples(f, trade, mixed ? await fundFxRates() : null));
   } catch(e) { return null; }
 }
 
@@ -482,10 +503,10 @@ async function translateDesc(ticker) {
       })
     });
     const j = await r.json();
+    recordAiUsage('translate', pick.model, j.usage); // före tolkningen – även ett tomt svar har kostat
     // Textblocket – modeller som tänker (Haiku 5.5 m.fl.) lägger ett tankeblock först.
     const sv = Array.isArray(j.content) ? j.content.filter(b => b.type === 'text').map(b => b.text).join('').trim() : '';
     if(!sv) throw new Error('tomt svar');
-    recordAiUsage('translate', pick.model, j.usage);
     try { localStorage.setItem('descsv_' + ticker, sv); } catch(e){}
     el.innerHTML = formatDescription(sv);
     const tr = document.getElementById('d-desc-translate'); if(tr) tr.innerHTML = '';
@@ -500,8 +521,12 @@ function renderFundamentals(f, currency) {
   const el = document.getElementById('d-fundamentals');
   if(!card || !el) return;
   if(!f) { card.style.display = 'none'; return; }
+  // Börsvärde och EV är i handelsvalutan (pund även när Londonkursen är i pence), bokslutets
+  // belopp i rapportvalutan och riktkursen i samma enhet som kursen.
   const cur = f.currency || currency || '';
-  const money = v => v == null ? null : fmtMcap(v, cur);
+  const major = normPriceCurrency(cur).ccy, fin = f.finCurrency || major;
+  const money = v => v == null ? null : fmtMcap(v, major);
+  const finMoney = v => v == null ? null : fmtMcap(v, fin);
   const pctv = v => v == null ? null : (v>=0?'+':'') + v.toFixed(1) + '%';
   const nn = (v, d) => v == null ? null : v.toFixed(d);
   const rows = [
@@ -510,29 +535,30 @@ function renderFundamentals(f, currency) {
     ['P/B', nn(f.pb,1)],
     ['PEG', nn(f.peg,2)],
     ['P/S', nn(f.ps,1)],
-    ['EPS', f.eps!=null ? nn(f.eps,2)+' '+cur : null],
+    ['EPS', f.eps!=null ? nn(f.eps,2)+' '+major : null],
     ['Direktavkastning', f.div!=null ? f.div.toFixed(2)+'%' : null],
     ['Utdelningsandel', pctv(f.payout)],
     ['Beta', nn(f.beta,2)],
     ['Börsvärde', money(f.mcap)],
     ['EV', money(f.ev)],
     ['EV/EBITDA', nn(f.evEbitda,1)],
-    ['Omsättning', money(f.revenue)],
+    ['Omsättning', finMoney(f.revenue)],
     ['Oms.tillväxt', pctv(f.revenueGrowth)],
     ['Bruttomarginal', pctv(f.grossMargin)],
     ['Rörelsemarginal', pctv(f.opMargin)],
     ['Vinstmarginal', pctv(f.profitMargin)],
     ['Avk. eget kap.', pctv(f.roe)],
-    ['Kassa', money(f.cash)],
-    ['Skuld', money(f.debt)],
+    ['Kassa', finMoney(f.cash)],
+    ['Skuld', finMoney(f.debt)],
     ['Skuld/EK', nn(f.debtToEquity,0)],
-    ['Fritt kassaflöde', money(f.fcf)],
+    ['Fritt kassaflöde', finMoney(f.fcf)],
     ['Riktkurs (snitt)', f.targetMean!=null ? f.targetMean.toFixed(2)+' '+cur+(f.numAnalysts?` (${f.numAnalysts} analytiker)`:'') : null],
     ['Rekommendation', f.recommendation ? (REC_LABELS[f.recommendation]||f.recommendation) : null],
   ].filter(r => r[1] != null);
   if(!rows.length) { card.style.display = 'none'; return; }
   card.style.display = '';
-  el.innerHTML = rows.map(([l,v]) => `<div class="kpi-card" style="padding:11px 13px"><div class="kpi-label">${l}</div><div class="kpi-value" style="font-size:16px">${escHtml(v)}</div></div>`).join('');
+  el.innerHTML = rows.map(([l,v]) => `<div class="kpi-card" style="padding:11px 13px"><div class="kpi-label">${l}</div><div class="kpi-value" style="font-size:16px">${escHtml(v)}</div></div>`).join('')
+    + (f.currencyNote ? `<div style="grid-column:1/-1;font-size:11px;color:var(--text3)">${escHtml(f.currencyNote)}</div>` : '');
 }
 
 async function loadStockQuote(ticker, name) {
@@ -558,7 +584,7 @@ async function loadStockQuote(ticker, name) {
     const pe = fund?.pe != null ? fund.pe : null;
     const div = fund?.div != null ? fund.div : null;
     const sector = fund?.sector || local?.sektor || 'Aktie';
-    const mcapStr = fund?.mcap != null ? fmtMcap(fund.mcap, fund.currency || currency) : null;
+    const mcapStr = fund?.mcap != null ? fmtMcap(fund.mcap, normPriceCurrency(fund.currency || currency).ccy) : null;
     const desc = fund?.description
       || `${name} är ett bolag noterat på ${meta.exchangeName || ticker}. Klicka "Analysera med AI" för en fullständig bolagsanalys.`;
     currentStockMeta = {
@@ -803,6 +829,7 @@ async function setPeriod(el, period) {
 // Nyckeltal som text (från currentStockMeta) – delas av AI-analys och chatt-kontext.
 function stockFundamentalsText() {
   const m = currentStockMeta || {}, f = m.fund || {}, cur = f.currency || '';
+  const major = normPriceCurrency(cur).ccy, fin = f.finCurrency || major; // bokslutets belopp är i rapportvalutan
   const p = [];
   if(m.sektor) p.push(`sektor ${m.sektor}`);
   if(m.industry) p.push(`bransch ${m.industry}`);
@@ -810,17 +837,17 @@ function stockFundamentalsText() {
   if(f.forwardPe != null) p.push(`forward P/E ${f.forwardPe.toFixed(1)}`);
   if(f.pb != null) p.push(`P/B ${f.pb.toFixed(1)}`);
   if(f.ps != null) p.push(`P/S ${f.ps.toFixed(1)}`);
-  if(f.eps != null) p.push(`EPS ${f.eps.toFixed(2)} ${cur}`);
+  if(f.eps != null) p.push(`EPS ${f.eps.toFixed(2)} ${major}`);
   if(m.div != null) p.push(`direktavkastning ${m.div.toFixed(2)}%`);
   if(m.mcap) p.push(`börsvärde ${m.mcap}`);
-  if(f.revenue != null) p.push(`omsättning ${fmtMcap(f.revenue, cur)}`);
+  if(f.revenue != null) p.push(`omsättning ${fmtMcap(f.revenue, fin)}`);
   if(f.revenueGrowth != null) p.push(`oms.tillväxt ${f.revenueGrowth.toFixed(1)}%`);
   if(f.profitMargin != null) p.push(`vinstmarginal ${f.profitMargin.toFixed(1)}%`);
   if(f.grossMargin != null) p.push(`bruttomarginal ${f.grossMargin.toFixed(1)}%`);
   if(f.roe != null) p.push(`avk. eget kapital ${f.roe.toFixed(1)}%`);
-  if(f.cash != null) p.push(`kassa ${fmtMcap(f.cash, cur)}`);
-  if(f.debt != null) p.push(`skuld ${fmtMcap(f.debt, cur)}`);
-  if(f.fcf != null) p.push(`fritt kassaflöde ${fmtMcap(f.fcf, cur)}`);
+  if(f.cash != null) p.push(`kassa ${fmtMcap(f.cash, fin)}`);
+  if(f.debt != null) p.push(`skuld ${fmtMcap(f.debt, fin)}`);
+  if(f.fcf != null) p.push(`fritt kassaflöde ${fmtMcap(f.fcf, fin)}`);
   if(f.targetMean != null) p.push(`analytikers riktkurs ${f.targetMean.toFixed(2)} ${cur}${f.numAnalysts?` (${f.numAnalysts} analytiker)`:''}`);
   if(f.recommendation) p.push(`rekommendation ${REC_LABELS[f.recommendation]||f.recommendation}`);
   return p.join(', ');

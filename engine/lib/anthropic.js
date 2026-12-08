@@ -166,7 +166,6 @@ function deepAnalyze(doc) {
   return runAnalysis(doc, { model: DEEP_MODEL, system: DEEP_SYSTEM, tool: DEEP_ANALYSIS_TOOL, maxTokens: 1536, context: 'engine-deep' });
 }
 
-// Fri textsyntes (utan verktyg) – för t.ex. daglig riskbarometer-sammanvägning.
 // Varnar när ett svar kapats av max_tokens. Värt en egen kontroll: på Sonnet 5 är
 // adaptivt tänkande PÅ som standard när thinking utelämnas (till skillnad från
 // Sonnet 4.6), och max_tokens är ett tak på tänkande + svarstext TILLSAMMANS.
@@ -179,6 +178,8 @@ function varnaOmKapat(context, model, data, maxTokens) {
   }
 }
 
+// Fri textsyntes (utan verktyg) – riskbarometern och CIO-analysen. → { text, model, stop_reason }.
+// stop_reason 'max_tokens' = svaret är kapat; anroparen avgör om det duger att spara.
 async function synthesize(prompt, opts = {}) {
   assertReady();
   // effort styr hur djupt modellen tänker (låg/medel/hög). Utan den ligger Sonnet 5
@@ -187,45 +188,60 @@ async function synthesize(prompt, opts = {}) {
   const maxTokens = aiMaxTokens(model, opts.maxTokens || 1024, effort);
   const body = { model, max_tokens: maxTokens, messages: [{ role: 'user', content: prompt }], ...aiRequestOptions(model, effort) };
   if (opts.system) body.system = opts.system;
-  // Strömmande: en lång promemoria (CIO-analysen) tar minuter, och ett icke-strömmande
-  // anrop är tyst hela tiden – nätverk/routrar stänger då anslutningen (~60 s, "fetch
-  // failed"). Med strömning skickar API:t data (och ping) löpande.
+  const data = await streamMessage(opts.context || 'engine-synthesize', body);
+  return { text: data.text.trim(), model, stop_reason: data.stop_reason };
+}
+
+// Strömmande anrop: ett långt svar tar minuter, och ett icke-strömmande anrop är tyst hela tiden –
+// nätverk/routrar stänger då anslutningen (~60 s, "fetch failed"). Med strömning skickar API:t data
+// (och ping) löpande. Kostnaden loggas innan något annat kan gå fel, även när strömmen bryts.
+async function streamMessage(context, body) {
   const res = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-api-key': API_KEY, 'anthropic-version': '2023-06-01' },
     body: JSON.stringify({ ...body, stream: true })
   });
-  if (!res.ok) await apiFailure(model, res);
+  if (!res.ok) await apiFailure(body.model, res);
   const data = await readMessageStream(res);
-  await logUsage(opts.context || 'engine-synthesize', model, data.usage);
-  varnaOmKapat(opts.context || 'engine-synthesize', model, data, maxTokens);
-  return { text: data.text.trim(), model };
+  if (data.usage) await logUsage(context, body.model, data.usage);
+  if (data.error) throw new Error(data.error);
+  varnaOmKapat(context, body.model, data, body.max_tokens);
+  return data;
 }
 
-// Läser en SSE-ström från /v1/messages → { text, usage, stop_reason } (samma fält som
-// ett vanligt svar). Kastar vid ett error-event mitt i strömmen.
+// Läser en SSE-ström från /v1/messages → { text, tool, usage, stop_reason, error }. tool = första
+// verktygsanropet { name, json } (argumenten som text, kan vara halva om svaret kapats). error = varför
+// strömmen bröts; övriga fält är då det som hann komma. usage är null om inget hann debiteras.
 async function readMessageStream(res) {
   const reader = res.body.getReader();
   const dec = new TextDecoder();
-  let buf = '', text = '', usage = {}, stop_reason = null;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buf += dec.decode(value, { stream: true });
-    let nl;
-    while ((nl = buf.indexOf('\n')) >= 0) {
-      const line = buf.slice(0, nl).trim();
-      buf = buf.slice(nl + 1);
-      if (!line.startsWith('data:')) continue;
-      let ev;
-      try { ev = JSON.parse(line.slice(5).trim()); } catch (_) { continue; }
-      if (ev.type === 'message_start' && ev.message && ev.message.usage) usage = { ...usage, ...ev.message.usage };
-      else if (ev.type === 'content_block_delta' && ev.delta && ev.delta.type === 'text_delta') text += ev.delta.text;
-      else if (ev.type === 'message_delta') { if (ev.delta && ev.delta.stop_reason) stop_reason = ev.delta.stop_reason; if (ev.usage) usage = { ...usage, ...ev.usage }; }
-      else if (ev.type === 'error') throw new Error('Anthropic-strömmen avbröts: ' + ((ev.error && (ev.error.message || ev.error.type)) || 'okänt fel'));
+  let buf = '', text = '', tool = null, usage = null, stop_reason = null, error = null;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let nl;
+      while ((nl = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, nl).trim();
+        buf = buf.slice(nl + 1);
+        if (!line.startsWith('data:')) continue;
+        let ev;
+        try { ev = JSON.parse(line.slice(5).trim()); } catch (_) { continue; }
+        if (ev.type === 'message_start' && ev.message && ev.message.usage) usage = { ...usage, ...ev.message.usage };
+        else if (ev.type === 'content_block_start' && !tool && ev.content_block && ev.content_block.type === 'tool_use') tool = { index: ev.index, name: ev.content_block.name, json: '' };
+        else if (ev.type === 'content_block_delta' && ev.delta && ev.delta.type === 'text_delta') text += ev.delta.text;
+        else if (ev.type === 'content_block_delta' && ev.delta && ev.delta.type === 'input_json_delta' && tool && ev.index === tool.index) tool.json += ev.delta.partial_json;
+        else if (ev.type === 'message_delta') { if (ev.delta && ev.delta.stop_reason) stop_reason = ev.delta.stop_reason; if (ev.usage) usage = { ...usage, ...ev.usage }; }
+        else if (ev.type === 'error') error = 'Anthropic-strömmen avbröts: ' + ((ev.error && (ev.error.message || ev.error.type)) || 'okänt fel');
+      }
     }
+  } catch (err) {
+    error = error || 'Anthropic-strömmen bröts: ' + err.message;
   }
-  return { text, usage, stop_reason };
+  // Ett helt svar slutar alltid med en stop_reason – utan den tog strömmen slut i förtid.
+  if (!error && !stop_reason) error = 'Anthropic-strömmen tog slut innan svaret var klart';
+  return { text, tool, usage, stop_reason, error };
 }
 
 // Generiskt structured-output-anrop: tvingar ett verktyg och returnerar dess input.
@@ -233,22 +249,16 @@ async function extract(prompt, tool, opts = {}) {
   assertReady();
   const { model, effort } = pickModel(opts.context, opts.model || process.env.ENGINE_DISCOVERY_MODEL || DEEP_MODEL, opts.effort);
   const maxTokens = aiMaxTokens(model, opts.maxTokens || 1024, effort);
-  const res = await fetch('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-api-key': API_KEY, 'anthropic-version': '2023-06-01' },
-    body: JSON.stringify({
-      model, max_tokens: maxTokens,
-      tools: [tool], ...aiRequestOptions(model, effort, { forcedTool: tool.name }),
-      messages: [{ role: 'user', content: prompt }]
-    })
+  const data = await streamMessage(opts.context || 'engine-extract', {
+    model, max_tokens: maxTokens,
+    tools: [tool], ...aiRequestOptions(model, effort, { forcedTool: tool.name }),
+    messages: [{ role: 'user', content: prompt }]
   });
-  if (!res.ok) await apiFailure(model, res);
-  const data = await res.json();
-  await logUsage(opts.context || 'engine-extract', model, data.usage);
-  varnaOmKapat(opts.context || 'engine-extract', model, data, maxTokens);
-  const toolUse = (data.content || []).find(b => b.type === 'tool_use');
-  if (!toolUse) throw new Error('Inget tool_use-svar');
-  return { input: toolUse.input, model };
+  const kapat = data.stop_reason === 'max_tokens' ? `svaret kapades av längdgränsen (${maxTokens} tokens)` : null;
+  if (!data.tool) throw new Error(kapat || 'Inget tool_use-svar');
+  let input;
+  try { input = JSON.parse(data.tool.json || '{}'); } catch (_) { throw new Error(kapat || 'verktygsanropet gick inte att tolka'); }
+  return { input, model };
 }
 
 module.exports = {

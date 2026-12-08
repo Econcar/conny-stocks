@@ -28,10 +28,19 @@ async function recordAiUsage(context, model, usage){
   } catch(e){ /* kostnadslogg får aldrig störa själva anropet */ }
 }
 
+// Kostnaden för ett svar: en rad i kostnadsloggen och texten till vyn. Anropas så fort svaret är
+// läst, FÖRE tolkningen – ett tomt, kapat eller oläsbart svar har kostat lika mycket.
+// '' = inget debiterades (anropet stoppades innan modellen började).
+function logAiRun(context, model, usage){
+  if(!(costUsdOf(model, usage) > 0)) return '';
+  recordAiUsage(context, model, usage);
+  return estimateCostText(model, usage);
+}
+
 // Strömmande anrop mot /api/claude (SSE). Undviker Cloudflares 524-timeout på
 // långa svar (t.ex. webbsök). Sätter ihop text + usage ur strömmen. onText får
-// den löpande texten för progressiv visning. Returnerar {text, usage, stop_reason}
-// eller {error}.
+// den löpande texten för progressiv visning. Returnerar {text, usage, stop_reason},
+// plus error om något gick fel – text och usage är då det som hann komma.
 async function callClaudeStream(body, onText){
   if(!(await aiBudgetGate())) return { error:{ message: AI_BUDGET_STOP } }; // månadstaket (ai-cost.js)
   let res;
@@ -57,24 +66,27 @@ async function callClaudeStream(body, onText){
 
   const reader = res.body.getReader(); const dec = new TextDecoder();
   let buf='', text='', usage={}, stop_reason=null, errMsg=null;
-  while(true){
-    const { done, value } = await reader.read(); if(done) break;
-    buf += dec.decode(value, { stream:true });
-    let nl;
-    while((nl = buf.indexOf('\n')) >= 0){
-      const line = buf.slice(0, nl).trim(); buf = buf.slice(nl+1);
-      if(!line.startsWith('data:')) continue;
-      const payload = line.slice(5).trim();
-      if(!payload || payload === '[DONE]') continue;
-      let ev; try { ev = JSON.parse(payload); } catch(_){ continue; }
-      if(ev.type === 'message_start' && ev.message && ev.message.usage) usage = { ...usage, ...ev.message.usage };
-      else if(ev.type === 'content_block_delta' && ev.delta && ev.delta.type === 'text_delta'){ text += ev.delta.text; if(onText) onText(text); }
-      else if(ev.type === 'message_delta'){ if(ev.delta && ev.delta.stop_reason) stop_reason = ev.delta.stop_reason; if(ev.usage) usage = { ...usage, ...ev.usage }; }
-      else if(ev.type === 'error'){ errMsg = ev.error ? aiErrorMessage(ev.error) : 'okänt streamingfel'; }
+  try {
+    while(true){
+      const { done, value } = await reader.read(); if(done) break;
+      buf += dec.decode(value, { stream:true });
+      let nl;
+      while((nl = buf.indexOf('\n')) >= 0){
+        const line = buf.slice(0, nl).trim(); buf = buf.slice(nl+1);
+        if(!line.startsWith('data:')) continue;
+        const payload = line.slice(5).trim();
+        if(!payload || payload === '[DONE]') continue;
+        let ev; try { ev = JSON.parse(payload); } catch(_){ continue; }
+        if(ev.type === 'message_start' && ev.message && ev.message.usage) usage = { ...usage, ...ev.message.usage };
+        else if(ev.type === 'content_block_delta' && ev.delta && ev.delta.type === 'text_delta'){ text += ev.delta.text; if(onText) onText(text); }
+        else if(ev.type === 'message_delta'){ if(ev.delta && ev.delta.stop_reason) stop_reason = ev.delta.stop_reason; if(ev.usage) usage = { ...usage, ...ev.usage }; }
+        else if(ev.type === 'error'){ errMsg = ev.error ? aiErrorMessage(ev.error) : 'okänt streamingfel'; }
+      }
     }
-  }
-  if(errMsg) return { error:{ message: errMsg } };
-  return { text, usage, stop_reason };
+  } catch(e){ errMsg = 'Anslutningen bröts innan svaret var klart (' + e.message + '). Försök igen.'; }
+  // Ett helt svar slutar alltid med en stop_reason. Saknas den tog strömmen slut i förtid.
+  if(!errMsg && !stop_reason) errMsg = 'Anslutningen bröts innan svaret var klart. Försök igen.';
+  return errMsg ? { error:{ message: errMsg }, text, usage, stop_reason } : { text, usage, stop_reason };
 }
 
 function formatAIText(text) {

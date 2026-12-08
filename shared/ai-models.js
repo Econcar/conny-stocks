@@ -16,7 +16,7 @@ const AI_MODELS = [
     desc: 'Nyaste lilla modellen. Snabb och extremt billig, och tänker till skillnad från Haiku 4.5.',
     bestFor: 'Stora volymer och enkla bedömningar: nyhetstriage, sortering, korta sammanfattningar.' },
   { id: 'claude-haiku-4-5',  name: 'Haiku 4.5',  family: 'Haiku', newTokenizer: false,  in: 1,    out: 5,    cacheRead: 0.1, legacy: true,
-    efforts: [], defaultEffort: null, thinking: 'none', forcedTool: true,
+    efforts: [], defaultEffort: null, thinking: 'none', forcedTool: true, maxOut: 64000,
     quality: 2, speed: 5,
     desc: 'Äldre lilla modellen. Tänker inte och kan inte ställas in. Haiku 5.5 är bättre och tio gånger billigare.',
     bestFor: 'Inget som Haiku 5.5 inte gör bättre.' },
@@ -76,6 +76,7 @@ const AI_EFFORT_LABELS = { low: 'Låg', medium: 'Medel', high: 'Hög', xhigh: 'E
 // newTokenizer: Claude 4.7 och senare räknar ~30 % fler tokens för samma text (påverkar kostnadsjämförelser).
 // forcedTool: tillåter tool_choice {type:'tool'} – Opus 5.5, Sonnet 5.5 och Fable 5.2 svarar 400.
 // Haiku 5.5 räknas som false av försiktighet (tänker som standard, ej provkört med tvingat verktyg).
+// maxOut: högsta max_tokens API:et tar emot, när det är lägre än AI_MAX_OUTPUT.
 
 function aiModel(id) { return AI_MODELS.find(m => m.id === id) || null; }
 function aiModelName(id) { const m = aiModel(id); return m ? m.name : String(id || '').replace(/^claude-/, ''); }
@@ -117,13 +118,22 @@ function aiRequestOptions(id, effort, { forcedTool } = {}) {
   return out;
 }
 
-// Tänkande räknas in i max_tokens – ge tänkande modeller luft så svaret inte kapas.
+// Högsta utdata per svar (platform.claude.com/docs/en/models/overview, kontrollerad 2026-12-07).
+const AI_MAX_OUTPUT = 128000;
+// Utrymmet för de långa analyserna (CIO, genomlysning, triage, djupanalys) – appen och motorn.
+const AI_LONG_OUTPUT = 32000;
+
+// max_tokens är ett tak för tänkande + svar TILLSAMMANS – ge tänkande modeller luft så svaret inte
+// kapas. Ett kapat svar kostar lika mycket men saknar slutet, där de maskinläsbara blocken ligger.
+// base = utrymmet som räcker på de vanliga tankenivåerna. Extra hög och Max tänker mycket längre och
+// får det dubbla: 64 000 för de långa analyserna, som är Anthropics rekommenderade startvärde där.
+// Taket kostar inget i sig, bara det som används debiteras.
 function aiMaxTokens(id, base, effort) {
   const m = aiModel(id);
   const thinks = m && (m.thinking === 'default' || m.thinking === 'always' || (m.thinking === 'explicit' && effort));
-  if (!thinks) return base;
-  const floor = effort === 'max' || effort === 'xhigh' ? 16000 : 4096;
-  return Math.max(base, floor);
+  const deep = effort === 'max' || effort === 'xhigh';
+  const want = !thinks ? base : deep ? Math.max(base * 2, 16000) : Math.max(base, 4096);
+  return Math.min(want, (m && m.maxOut) || AI_MAX_OUTPUT);
 }
 
 // ── Analyserna som går att ställa in ─────────────────────────────────────────────
@@ -216,6 +226,6 @@ function aiChoicesReconcile(local, cloudRows) {
 }
 
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { AI_MODELS, AI_OTHER_PRICES, AI_EFFORT_LABELS, AI_ANALYSES, aiModel, aiModelName, aiPriceKnown,
+  module.exports = { AI_MODELS, AI_OTHER_PRICES, AI_EFFORT_LABELS, AI_ANALYSES, AI_MAX_OUTPUT, AI_LONG_OUTPUT, aiModel, aiModelName, aiPriceKnown,
     aiPrice, aiCostUsd, aiEffortOptions, aiRequestOptions, aiMaxTokens, aiAnalysis, aiChoicesMerge, aiChoicesReconcile };
 }
