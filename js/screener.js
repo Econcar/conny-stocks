@@ -228,6 +228,16 @@ async function fetchSparkPrices(symbols) {
   return out;
 }
 
+// Svaret från /api/screener → { quotes, total, tradableFilter }. Kastar när hämtningen misslyckas, så
+// att ett fel hos Yahoo inte ser ut som "inga bolag matchar".
+async function fetchScreener(params) {
+  const res = await fetch('/api/screener?' + params);
+  const data = await res.json().catch(() => null);
+  const result = data && data.finance && data.finance.result && data.finance.result[0];
+  if(!res.ok || !result) throw new Error((data && typeof data.error === 'string' && data.error) || `Yahoo svarade inte (${res.status})`);
+  return result;
+}
+
 // Frågan till /api/screener utifrån aktuella filter + sortering. Delas av tabellen och AI-triagen.
 function screenerParams(offset, size) {
   // Valda sektorer kan blanda Yahoos "sector" och "industry" (Halvledare är en
@@ -296,13 +306,10 @@ async function loadScreener() {
   document.getElementById('pg-info').textContent = '';
   if(triageState && triageState.key !== screenerFilterKey()) closeTriage(); // korten gällde andra filter
   try {
-    const res = await fetch(`/api/screener?${screenerParams(screenerPage * SCREENER_SIZE, SCREENER_SIZE)}`);
-    const data = await res.json();
-    const result = data && data.finance && data.finance.result && data.finance.result[0];
-    const quotes = (result && result.quotes) || [];
-    screenerTotal = (result && result.total) || 0;
-    screenerFilterInfo = (result && result.tradableFilter) || null;
-    screenerResults = quotes.map(screenerRow);
+    const result = await fetchScreener(screenerParams(screenerPage * SCREENER_SIZE, SCREENER_SIZE));
+    screenerTotal = result.total || 0;
+    screenerFilterInfo = result.tradableFilter || null;
+    screenerResults = (result.quotes || []).map(screenerRow);
     paintScreener();
     if(triageState) renderTriageCards(); // korten visar ev. nya djupanalyser sedan sist
     // Berika med riktig ÅTD (och färsk kurs) via spark – separat anrop, uppdatera sen.
@@ -468,9 +475,7 @@ async function triageGrossList(onProgress) {
   const byTicker = new Map();
   let total = 0;
   for(let offset = 0; offset < SCR_TRIAGE_GROSS; offset += 50) {
-    const res = await fetch(`/api/screener?${screenerParams(offset, 50)}`);
-    const data = await res.json();
-    const r = (data && data.finance && data.finance.result && data.finance.result[0]) || {};
+    const r = await fetchScreener(screenerParams(offset, 50));
     total = r.total || total;
     const page = r.quotes || [];
     page.forEach(q => { if(q.symbol && !byTicker.has(q.symbol)) byTicker.set(q.symbol, q); });

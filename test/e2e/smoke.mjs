@@ -365,6 +365,23 @@ try {
     await evaluate(`localStorage.removeItem('ai_analyses')`);
   });
 
+  await check('ett fel hos Yahoo ser inte ut som "inga bolag matchar"', async () => {
+    const r = await inPage(async () => {
+      const realFetch = window.fetch, realResults = screenerResults;
+      try {
+        showSection('screener');
+        for(let i = 0; i < 150 && screenerLoading; i++) await new Promise(r => setTimeout(r, 200));
+        window.fetch = async (u, o) => String(u).includes('/api/screener') ? new Response('{"error":"Yahoo gav ingen crumb (query1 429, query2 429)"}', { status: 503 }) : realFetch(u, o);
+        await loadScreener();
+        const table = document.getElementById('screener-tbody').textContent;
+        const gross = await triageGrossList().then(() => 'gick igenom', e => e.message);
+        return { table, gross };
+      } finally { window.fetch = realFetch; screenerResults = realResults; }
+    });
+    assert(/Kunde inte hämta aktier/.test(r.table), 'tabellen: ' + r.table);
+    assert(/ingen crumb/.test(r.gross), 'triagens bruttolista: ' + r.gross);
+  });
+
   await check('kostnadstaket stoppar AI-anrop när budgeten är slut', async () => {
     // Simulerad månadskostnad + "Avbryt" i dialogen – inget riktigt anrop görs.
     const r = await evaluate(`

@@ -6,34 +6,7 @@
 // (region=se ger 0 träffar). Därför finns ett andra läge för specifika bolag:
 //   ?symbols=ERIC-B.ST,VOLV-B.ST,AAPL   → { rows: [{ ticker, name, date, estimate }] }
 // som hämtar nästa rapportdatum per ticker via v7/quote (fungerar för nordiska bolag).
-const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36';
-
-let cache = { cookie: null, crumb: null, at: 0 };
-const TTL = 30 * 60 * 1000;
-
-async function getAuth(force) {
-  if (!force && cache.crumb && Date.now() - cache.at < TTL) return cache;
-  const c = await fetch('https://fc.yahoo.com/', { headers: { 'User-Agent': UA } });
-  const list = typeof c.headers.getSetCookie === 'function'
-    ? c.headers.getSetCookie()
-    : (c.headers.get('set-cookie') ? [c.headers.get('set-cookie')] : []);
-  const cookie = list.map(x => x.split(';')[0]).join('; ');
-  const cr = await fetch('https://query1.finance.yahoo.com/v1/test/getcrumb', {
-    headers: { 'User-Agent': UA, 'Cookie': cookie }
-  });
-  const crumb = (await cr.text()).trim();
-  cache = { cookie, crumb, at: Date.now() };
-  return cache;
-}
-
-async function runQuery(auth, body) {
-  const url = 'https://query1.finance.yahoo.com/v1/finance/visualization?crumb=' + encodeURIComponent(auth.crumb) + '&lang=en-US&region=US';
-  return fetch(url, {
-    method: 'POST',
-    headers: { 'User-Agent': UA, 'Content-Type': 'application/json', 'Cookie': auth.cookie },
-    body: JSON.stringify(body)
-  });
-}
+import { yahooFetch } from '../lib/yahoo-auth.js';
 
 // Nästa rapportdatum för en lista tickers (max 50 per anrop – Yahoos gräns för v7/quote).
 async function symbolsMode(raw) {
@@ -41,15 +14,7 @@ async function symbolsMode(raw) {
     .filter(s => /^[A-Za-z0-9.^=-]{1,25}$/.test(s)).slice(0, 50);
   if (!syms.length) return json({ rows: [] });
 
-  const call = async auth => fetch(
-    'https://query1.finance.yahoo.com/v7/finance/quote?symbols=' + encodeURIComponent(syms.join(',')) +
-    '&crumb=' + encodeURIComponent(auth.crumb),
-    { headers: { 'User-Agent': UA, 'Cookie': auth.cookie } }
-  );
-
-  let auth = await getAuth(false);
-  let res = await call(auth);
-  if (res.status === 401 || res.status === 403) { auth = await getAuth(true); res = await call(auth); }
+  const { res } = await yahooFetch('https://query1.finance.yahoo.com/v7/finance/quote?symbols=' + encodeURIComponent(syms.join(',')));
   const j = await res.json();
 
   const rows = [];
@@ -74,15 +39,8 @@ async function pricesMode(raw) {
     .filter(s => /^[A-Za-z0-9.^=-]{1,25}$/.test(s)).slice(0, 50);
   if (!syms.length) return json({ series: {} });
 
-  const call = async auth => fetch(
-    'https://query1.finance.yahoo.com/v7/finance/spark?symbols=' + encodeURIComponent(syms.join(',')) +
-    '&range=1mo&interval=1d&crumb=' + encodeURIComponent(auth.crumb),
-    { headers: { 'User-Agent': UA, 'Cookie': auth.cookie } }
-  );
-
-  let auth = await getAuth(false);
-  let res = await call(auth);
-  if (res.status === 401 || res.status === 403) { auth = await getAuth(true); res = await call(auth); }
+  const { res } = await yahooFetch('https://query1.finance.yahoo.com/v7/finance/spark?symbols=' + encodeURIComponent(syms.join(',')) +
+    '&range=1mo&interval=1d');
   const j = await res.json();
 
   const series = {};
@@ -133,16 +91,14 @@ export async function onRequest(context) {
   };
 
   try {
-    let auth = await getAuth(false);
-    let res = await runQuery(auth, body);
-    if (res.status === 401) { auth = await getAuth(true); res = await runQuery(auth, body); }
-    const text = await res.text();
-    return new Response(text, {
+    const { res } = await yahooFetch('https://query1.finance.yahoo.com/v1/finance/visualization?lang=en-US&region=US',
+      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    return new Response(await res.text(), {
       status: res.status,
-      headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=900' }
+      headers: { 'Content-Type': 'application/json', 'Cache-Control': res.ok ? 'public, max-age=900' : 'no-store' }
     });
   } catch (err) {
-    return json({ error: err.message }, 500);
+    return json({ error: err.message }, 503);
   }
 }
 
