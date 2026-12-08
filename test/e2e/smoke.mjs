@@ -255,7 +255,7 @@ try {
     // Låtsade strömmar från /api/claude – inget riktigt anrop görs.
     const r = await inPage(async () => {
       const real = { fetch: window.fetch, key: getApiKey, pick: aiPick, usage: recordAiUsage, save: saveAnalysis, dec: recordDecisions, gather: cioGatherMarketData,
-        trends: cioLoadMegatrends, signals: loadSignals, gross: triageGrossList, cio: latestCioDirective, deep: buildDeepAnalysisContext, risk: pmRiskBarometer,
+        trends: cioLoadMegatrends, signals: loadSignals, gross: triageGrossList, cio: latestCioDirective, deep: buildDeepAnalysisContext, risk: holdingsRisk, priced: pfPricedAt,
         period: maybeStartNewPeriod, enriched: pfEnriched, analyses: aiAnalyses, mine: cioMine, ticker: currentTicker, name: currentStockName, fund: currentIsFund };
       const usage = [], saved = [], decided = [], out = {};
       let answer = null;
@@ -277,7 +277,7 @@ try {
         recordAiUsage = (ctx, model, u) => { usage.push(ctx + ':' + u.output_tokens); };
         saveAnalysis = a => { saved.push(a); }; recordDecisions = (s, t, list) => { decided.push(list); };
         cioGatherMarketData = async () => ({ spark: {}, rates: {}, macro: {} }); cioLoadMegatrends = async () => []; loadSignals = async () => [];
-        latestCioDirective = async () => null; pmRiskBarometer = async () => ({}); maybeStartNewPeriod = async () => false;
+        latestCioDirective = async () => null; holdingsRisk = async () => null; pfPricedAt = Date.now(); maybeStartNewPeriod = async () => false;
         triageGrossList = async () => ({ total: 1, quotes: [], list: [{ ticker: 'AAA', name: 'A' }] });
         buildDeepAnalysisContext = async () => ({ company: { ticker: 'AAA', name: 'A', price: 1, currency: 'SEK' } });
         pfEnriched = [{ h: { ticker: 'AAA', name: 'A', qty: 1, gav: 1 }, valSek: 1, price: 1, rets: {} }];
@@ -309,7 +309,7 @@ try {
       } finally {
         window.fetch = real.fetch; getApiKey = real.key; aiPick = real.pick; recordAiUsage = real.usage; saveAnalysis = real.save; recordDecisions = real.dec;
         cioGatherMarketData = real.gather; cioLoadMegatrends = real.trends; loadSignals = real.signals; triageGrossList = real.gross; latestCioDirective = real.cio;
-        buildDeepAnalysisContext = real.deep; pmRiskBarometer = real.risk; maybeStartNewPeriod = real.period; pfEnriched = real.enriched; aiAnalyses = real.analyses; cioMine = real.mine;
+        buildDeepAnalysisContext = real.deep; holdingsRisk = real.risk; pfPricedAt = real.priced; marketBlockCache = null; maybeStartNewPeriod = real.period; pfEnriched = real.enriched; aiAnalyses = real.analyses; cioMine = real.mine;
         currentTicker = real.ticker; currentStockName = real.name; currentIsFund = real.fund;
         el('e2e-pf').remove(); el('triage-out').innerHTML = ''; resetDeepAnalysis(true); showCioDaily();
       }
@@ -330,7 +330,7 @@ try {
     assert(/API-fel: Overloaded/.test(r.cioError.text), 'fel i strömmen: ' + r.cioError.text);
     assert(cutText('AI-triage i screenern').test(r.triageCut.text), 'kapad triage: ' + r.triageCut.text);
     assert(/inte med ett giltigt urval\. Försök igen/.test(r.triageBad.text) && /matchade inga bolag/.test(r.triageUnknown.text), 'oläsbar triage: ' + r.triageBad.text);
-    assert(cutText('Portföljgenomlysning').test(r.pmCut.text) && /Screenerfiltren i slutet saknas, och åtgärderna följs inte upp/.test(r.pmCut.text), 'kapad genomlysning: ' + r.pmCut.text);
+    assert(cutText('Portföljgenomlysning').test(r.pmCut.text) && /Screenerfiltren i slutet saknas\. Det gör också orderlistan, och åtgärderna följs inte upp/.test(r.pmCut.text), 'kapad genomlysning: ' + r.pmCut.text);
     assert(/ingen giltig screener-konfiguration/.test(r.pmNoConfig.text) && !/kapades/.test(r.pmNoConfig.text), 'genomlysning utan filter: ' + r.pmNoConfig.text);
     assert(cutText('Institutionell djupanalys').test(r.deepCut.text) && /Utlåtandet i slutet saknas/.test(r.deepCut.text) && r.deepCut.decided === 0, 'kapad djupanalys: ' + r.deepCut.text);
     assert(!/kapades/.test(r.deepOk.text) && r.deepOk.decided === 1 && r.deepOk.saved.length === 1, 'hel djupanalys: ' + r.deepOk.text);
@@ -836,6 +836,101 @@ try {
     const f = r.fund;
     assert(/fiktiv testportfölj.*Följ dess eget mandat/.test(f.system) && !/Horisont: |Minsta affär/.test(f.system) && !f.user && f.mandate === 'Bara teknik' && !f.targets && !/profil/.test(f.basis) && r.fundTriage === 'true,false,false,false', 'AI-fondens mandat: ' + JSON.stringify([f.user, f.targets, f.basis, r.fundTriage]));
     assert(/^3–7 år/.test(r.chat.summary) && /Profil saknas, fyll i den i Min portfölj/.test(r.useMissing) && r.deepNone[0] && !r.deepNone[1] && /ingen investerarprofil/.test(r.deepNone[2]), 'utan profil igen: ' + JSON.stringify([r.chat, r.useMissing, r.deepNone]));
+  });
+
+  await check('genomlysningens siffror: risken, marknadsdatan och orderlistan räknas av appen', async () => {
+    // Påhittad portfölj, påhittade kurser och låtsad modell. Inget riktigt AI-anrop görs.
+    const r = await inPage(async () => {
+      const real = { quotes: fetchQuotesChunked, info: fetchHoldingInfo, spark: fetchSparkData, series: fetchSparkSeries, chart: renderPortfolioChart, list: portfolio, settings: userSettings, cash: portfolioCash, user: currentUser, analyses: aiAnalyses, funds: aiFunds, yahoo: fetchYahoo,
+        cio: latestCioDirective, claude: callClaudeStream, key: getApiKey, pick: aiPick, save: saveAnalysis, dec: recordDecisions, usage: recordAiUsage, period: maybeStartNewPeriod, fx: getFxRates, gather: cioGatherMarketData, confirm: window.confirm, annual: fetchAnnualFundamentals, perf: buildPerfContext, insider: deepInsider, mega: deepMegatrends, news: deepNews, meta: currentStockMeta };
+      const out = {}, saved = [], logged = []; let req = null, answer = '', noHistory = false;
+      const text = sel => document.querySelector(sel).textContent.replace(/\s+/g, ' ').trim(), user = () => req.messages[0].content.split('<underlag>')[0], data = () => JSON.parse(req.messages[0].content.split('<underlag>')[1].split('</underlag>')[0]);
+      // 520 vardagar. Världsindex svänger. A följer det men faller dessutom 20 % ett tag, B följer det dubbelt.
+      const days = []; for(let t = Date.now() - 728 * 864e5; days.length < 520; t += 864e5) if(new Date(t).getUTCDay() % 6) days.push(new Date(t).toISOString().slice(0, 10));
+      const wave = i => Math.exp(0.05 * Math.sin(i / 9)), line = f => ({ dates: days, closes: days.map((_, i) => f(i)), currency: 'SEK' });
+      const SERIES = { ACWI: line(wave), 'GC=F': line(() => 100), 'SEK=X': line(i => i < 400 ? 8 : 10), 'A.ST': line(i => wave(i) * (i > 100 && i < 200 ? 0.8 : 1)), B: line(i => wave(i) ** 2), '0P1.ST': line(wave) };
+      const PRICE = { 'A.ST': [100, 'SEK'], B: [50, 'USD'], '0P1.ST': [250, 'SEK'], 'C.ST': [100, 'SEK'], 'NY.ST': [333, 'SEK'], SPY: [500, 'USD'] };
+      const D = [{ ticker: 'A.ST', action: 'MINSKA', target_pct: '20,0', note: 'För stor | svänger' }, { ticker: 'b', action: 'SÄLJ', note: 'Dyr' }, { ticker: 'C.ST', action: 'SÄLJ', note: 'Liten' }, { ticker: 'NY.ST', action: 'KÖP', target_pct: 10, note: 'Ny' }, { ticker: null, name: 'Dagligvaror via screenern', action: 'KÖP', target_pct: 5, note: 'Saknas' }, { ticker: 'SPY', action: 'KÖP', target_pct: 5 }, { ticker: 'HITTEPÅ', action: 'KÖP', target_pct: 5 }];
+      const reply = list => '### 1. Åtgärder\nMINSKA: A från 30 % till 20 %.\n\n### 5. Vägledning\nSök.\n' + (list ? '<decisions>' + JSON.stringify(list) + '</decisions>' : '') + '<screener_config>{"sets":[{"name":"X","sectors":["Hälsovård"],"regions":["USA"]}]}</screener_config>';
+      try {
+        currentUser = null; userSettings = {}; pfEnriched = []; portfolioCash = 10000; aiAnalyses = []; riskMarket = null; marketBlockCache = null; window.confirm = () => true; maybeStartNewPeriod = async () => {}; renderPortfolioChart = async () => {};
+        fetchQuotesChunked = async t => Object.fromEntries(t.filter(x => PRICE[x]).map(x => [x, { price: PRICE[x][0], currency: PRICE[x][1], day: 0 }])); getFxRates = async () => ({ SEK: 1, USD: 10 }); fetchSparkData = async () => ({ 'SEK=X': { price: 10 } });
+        fetchSparkSeries = async t => noHistory ? {} : Object.fromEntries(t.filter(x => SERIES[x]).map(x => [x, SERIES[x]]));
+        fetchHoldingInfo = async t => Object.fromEntries(t.map(x => [x, x === 'SPY' ? { quoteType: 'ETF', langtNamn: 'S&P-fonden' } : x === '0P1.ST' ? { quoteType: 'MUTUALFUND', mix: { stock: 1, bond: 0, sectors: [], top: [] } } : { quoteType: 'EQUITY', sector: 'Industrials', industry: 'X', langtNamn: 'Bolag ' + x }]));
+        cioGatherMarketData = async () => ({ spark: { '^VIX': { price: 25, closes: Array(130).fill(20) }, 'SI=F': { price: 30, closes: Array(130).fill(30) } }, rates: { se: { tbill_3m: { rate: 1.9, date: '2026-12-07' } } }, macro: {} });
+        latestCioDirective = async () => ({ source: 'motorns dagliga CIO-analys', date: '2026-12-08', age_days: 0, conclusions: '# 1. Regim' }); getApiKey = () => 'sk-test'; recordAiUsage = () => {}; saveAnalysis = a => { saved.unshift(a); }; recordDecisions = (s, t, l) => { logged.push(...l); };
+        aiPick = async () => ({ model: 'claude-sonnet-5', effort: 'high', request: n => ({ model: 'claude-sonnet-5', max_tokens: n }) });
+        callClaudeStream = async b => { req = b; return { text: answer, usage: { input_tokens: 1, output_tokens: 1 }, stop_reason: 'end_turn' }; };
+
+        // Importen: båda GAV-kolumnerna läses, och kronkolumnen blandas inte ihop med den i aktiens valuta.
+        const head = 'Namn;Kortnamn;Volym;Marknadsvärde;GAV (SEK);GAV;Valuta;ISIN;Marknad';
+        ingestPortfolioCells(parseCellRows([head, 'A;A;300;;90;90;SEK;;XSTO', 'B;B;20;;260;40;USD;;XNAS', 'B;B;20;;500;40;USD;;XNAS', 'Fonden;;100;;200;200;SEK;;', 'C;C;20;;90;90;SEK;;XSTO'].join('\n')));
+        out.parsed = pfParsed.map(x => x.gav + '/' + x.gavSek).join(); ingestPortfolioCells(parseCellRows('Namn;Kortnamn;Volym;GAV (SEK);Valuta;Marknad\nB;B;20;260;USD;XNAS')); out.onlySek = pfParsed.map(x => x.gav + '/' + x.gavSek).join();
+        ingestPortfolioCells(parseCellRows([head, 'A;A;300;;90;90;SEK;;XSTO', 'B;B;20;;260;40;USD;;XNAS', 'B;B;20;;500;40;USD;;XNAS', 'Fonden;;100;;200;200;SEK;;', 'C;C;20;;90;90;SEK;;XSTO'].join('\n')));
+        showSection('portfolio'); document.getElementById('pf-tk-3').value = '0P1.ST'; await savePortfolio(); out.meta = JSON.stringify(portfolioMeta().gav_sek);
+        // A 30 000, B 40 × 50 dollar = 20 000, fonden 25 000, C 2 000 och kassa 10 000 = 87 000 kr.
+        setSetting('profile', readProfile({ to: '5', stocks: '60', rates: '40', band: '10', min_companies: '4', min_trade_sek: '4000', monthly_sek: '3000' }).profile);
+        await renderPortfolioRisk(); out.card = text('#pf-risk');
+
+        answer = reply(D); await runPortfolioReview('portfolio');
+        const u = data(), by = t => u.portfolio.holdings.find(h => h.ticker === t);
+        out.sent = { risk: u.portfolio_risk, b: by('B'), a: by('A.ST'), savings: u.monthly_savings_pct, vix: u.market.risk_and_credit.vix, silver: !!u.market.commodities.silver_usd_oz, se: u.market.swedish_rates.se_tbill_3m_pct.value, old: 'risk_barometer' in u || 'interest_rates' in u || 'headlines' in u.market, user: user() };
+        out.saved = saved[0].answer; out.rows = saved[0].answer.split('\n').filter(l => /^\| /.test(l)).map(l => l.replace(/\s/g, ' ')); out.logged = logged.splice(0).map(x => x.ticker + ' ' + x.action).join(); out.shown = text('#pf-review-out'); out.needs = (reviewCache = {}, aiAnalyses = [saved[0]], (await latestReview(PM_TITLE_PORTFOLIO)).needs);
+
+        // Köp för mer än det finns pengar till, och bara en del av innehaven nämnda.
+        answer = reply([{ ticker: 'C.ST', action: 'ÖKA', target_pct: 60 }, { ticker: 'A.ST', action: 'BEHÅLL' }]); await runPortfolioReview('portfolio'); out.over = saved[0].answer.replace(/\s/g, ' '); out.keep = logged.splice(0).map(x => x.action).join();
+        // Utan målvikter: ingen lista, och det sägs. Utan historik: modellen ska inte uppskatta risken själv.
+        answer = reply(null); noHistory = true; riskMarket = null; pfHistory = {}; await runPortfolioReview('portfolio'); out.none = [/Orderlista/.test(saved[0].answer), text('#pf-review-out'), data().portfolio_risk, user()]; await renderPortfolioRisk(); out.noCard = text('#pf-risk'); noHistory = false;
+
+        // En AI-fond: bråkdelar av aktier, ingen profil och inget sparande.
+        aiFunds = [{ id: 'f1', name: 'Testfonden', instructions: 'Bara teknik', holdings: [{ ticker: 'A.ST', name: 'A', shares: 10.5, buyPrice: 90, currency: 'SEK' }, { ticker: 'B', name: 'B', shares: 4, buyPrice: 40, currency: 'USD' }], createdAt: '2026-11-01' }];
+        answer = reply([{ ticker: 'A.ST', action: 'MINSKA', target_pct: 20 }, { ticker: 'B', action: 'BEHÅLL' }]); await runPortfolioReview('fund', 'f1');
+        out.fund = [saved[0].answer.replace(/\s/g, ' '), 'monthly_savings_pct' in data(), !!data().portfolio_risk];
+
+        // Valutakursens datum: stämplad vid midnatt i London, och gäller handelsdagen före. Aktier rörs inte.
+        fetchSparkSeries = real.series; const z = s => Date.parse(s) / 1000;
+        fetchYahoo = async () => ({ spark: { result: [['SEK=X', ['2026-07-02T23:00Z', '2026-07-05T23:00Z', '2026-07-06T23:00Z', '2026-07-08T09:30Z']], ['AAPL', ['2026-07-02T13:30Z', '2026-07-06T13:30Z', '2026-07-07T13:30Z', '2026-07-08T09:30Z']]].map(([symbol, t]) => ({ symbol, response: [{ meta: { currency: 'SEK' }, timestamp: t.map(z), indicators: { quote: [{ close: [1, 2, 3, 4] }] } }] })) } });
+        const s = await fetchSparkSeries(['SEK=X', 'AAPL'], '5y'); out.dates = [s['SEK=X'], s.AAPL].map(x => x.dates.map((d, i) => d.slice(5) + '=' + x.closes[i]).join(' '));
+        // Djupanalysen: kursen vid ett bokslut i september, stämplad i New Yorks sommartid.
+        currentStockMeta = { fund: { currency: 'USD', mcap: 8800 * 1e6 } }; /* 88 miljoner aktier à 100 */ buildPerfContext = async () => ''; deepInsider = deepMegatrends = deepNews = async () => null; const M = 1e6, year = { NetIncome: 1000 * M, FreeCashFlow: 450 * M, EBIT: 1200 * M, ReconciledDepreciation: 300 * M, OperatingRevenue: 5000 * M, NetDebt: 1500 * M };
+        let annual = [{ period: '2025-09-30', NetIncome: 1, OrdinarySharesNumber: 110 * M }, { ...year, period: '2026-09-30', OrdinarySharesNumber: 90 * M }]; fetchAnnualFundamentals = async () => ({ currency: 'USD', rows: annual });
+        fetchYahoo = async () => ({ chart: { result: [{ meta: { currency: 'USD', gmtoffset: -18000, regularMarketPrice: 100 }, timestamp: ['2026-08-01T04:00Z', '2026-09-01T04:00Z', '2026-10-01T04:00Z'].map(z), indicators: { quote: [{ close: [80, 90, 100] }] } }] } });
+        // Yahoo saknar omsättning, EBITDA och snittet av antalet aktier: de räknas fram. 90 dollar × 100 miljoner aktier = 9 miljarder.
+        const deep = await buildDeepAnalysisContext('AAPL', 'Apple'), h = x => { const y = x.historical_annual[x.historical_annual.length - 1]; return [y.price_at_fy_end, y.pe, y.eps, y.ev_ebitda, y.fcf_yield_pct, y.revenue_mn, y.ebitda_mn, x.historical_note].join(); };
+        out.history = [h(deep)]; annual = [{ ...year, period: '2026-09-30', EBITDA: 2000 * M, TotalRevenue: 6000 * M, DilutedAverageShares: 200 * M }]; out.history.push(h(await buildDeepAnalysisContext('AAPL', 'Apple'))); // depåbevis = två aktier, och Yahoos egna fält när de finns
+        annual = [{ period: '2026-09-30', NetIncome: 1000 * M }]; const gap = await buildDeepAnalysisContext('AAPL', 'Apple'); out.gap = [gap.historical_note, /Skriv det i avsnitt 5 i stället för att uppskatta/.test(deepUserMessage(gap, null)), /Skriv det i avsnitt 5/.test(deepUserMessage(deep, null))].join();
+        out.deep = [deep.market.risk_and_credit.vix.regime, 'macro' in deep || 'risk_regime' in deep, /- market är dagens marknadsdata/.test(deepUserMessage({ ...deep, cio_directive: null }, null))].join();
+        return out;
+      } finally {
+        fetchQuotesChunked = real.quotes; fetchHoldingInfo = real.info; fetchSparkData = real.spark; fetchSparkSeries = real.series; renderPortfolioChart = real.chart; portfolio = real.list; savePortfolioLocal(); pfEnriched = []; pfHistory = {}; userSettings = real.settings; portfolioCash = real.cash; currentUser = real.user;
+        aiAnalyses = real.analyses; aiFunds = real.funds; fetchYahoo = real.yahoo; latestCioDirective = real.cio; callClaudeStream = real.claude; getApiKey = real.key; aiPick = real.pick; saveAnalysis = real.save; recordDecisions = real.dec; recordAiUsage = real.usage; maybeStartNewPeriod = real.period; getFxRates = real.fx;
+        cioGatherMarketData = real.gather; window.confirm = real.confirm; fetchAnnualFundamentals = real.annual; buildPerfContext = real.perf; deepInsider = real.insider; deepMegatrends = real.mega; deepNews = real.news; currentStockMeta = real.meta; riskMarket = null; marketBlockCache = null; reviewCache = {}; localStorage.removeItem('user_settings');
+      }
+    });
+    assert(r.parsed === '90/90,40/260,40/500,200/200,90/90' && r.onlySek === 'null/260' && r.meta === '{"A.ST":90,"B":380,"0P1.ST":200,"C.ST":90}', 'importen av GAV: ' + [r.parsed, r.onlySek, r.meta].join(' / '));
+    assert(/Största nedgången ?−\d+ %.*Sämsta månaden ?−\d+ %.*Svängningar per år ?\d+ % ?världsindex \d+ %.*Om världsindex faller 30 % ?−\d+ % ?som våren 2020, ungefär −\d+ 000 kr.*Står för mest av svängningarna: /.test(r.card), 'riskkortet: ' + r.card);
+    const s = r.sent;
+    assert(s.risk.beta_world > 0.5 && s.risk.beta_world < 1 && s.risk.drawdowns[0].pct < -5 && s.risk.if_world_index_falls_30_pct.sek < -10000 && /^\d{4}-/.test(s.risk.history_from) && !('holdings' in s.risk), 'risken i underlaget: ' + JSON.stringify(s.risk));
+    // B: köpt för i snitt 380 kr, värd 500. I dollar har den gått från 40 till 50, och dollarn har stigit sedan köpet.
+    assert(s.b.return_vs_gav_pct === 25 && s.b.return_vs_gav_sek_pct === 31.6 && s.b.risk_share_pct > s.b.weight_pct && s.b.volatility_pct > 0 && s.b.return_1y_sek_pct - s.b.return_1y_pct > 20 && s.a.return_1y_sek_pct === s.a.return_1y_pct, 'innehaven: ' + JSON.stringify([s.a, s.b]));
+    assert(!('shares' in s.b) && !('price_sek' in s.b) && !('rate' in s.b) && s.savings === 3.4 && s.vix.regime === 'Oro' && s.silver && s.se === 1.9 && !s.old, 'underlaget: ' + JSON.stringify([s.b, s.savings, s.vix, s.silver, s.se, s.old]));
+    assert(/uppskatta inga egna/.test(s.user) && /men inga antal och inga belopp/.test(s.user) && /Månadens sparande är inräknat och motsvarar 3,4 % av portföljen/.test(s.user) && /efter affärerna, månadens sparande inräknat, och behövs inte/.test(s.user) && /Skriv en post för varje innehav/.test(s.user) && /copper_gold_ratio_x1000 = /.test(s.user) && !/Gör varje åtgärd/.test(s.user), 'reglerna: ' + s.user);
+    // A: 30 000 → 20 % av 90 000 (med sparandet) = 18 000, alltså 120 aktier. B säljs helt: 2 000 dollar, 5 dollar i courtage och 50 kr växling.
+    const row = n => r.rows.find(l => l.includes(n)) || '';
+    assert(/\| \*\*MINSKA\*\* \| 34 → 20 % \| Sälj 120 av 300 \| 12 000 kr \| 30 kr \(Mini\) \| För stor \/ svänger \|$/.test(row('(A.ST)')) && /\| \*\*SÄLJ\*\* \| 23 → 0 % \| Sälj alla 40 \| 20 000 kr \| 100 kr \(Mini\) \|/.test(row('| B |') || row('(B)')), 'sälj: ' + r.rows.join('\n'));
+    assert(/Bolag NY\.ST \(NY\.ST\) \| \*\*KÖP\*\* \| 0 → 10 % \| Köp 27 st \| 8 991 kr \| 22 kr \(Mini\) \| Ny \|$/.test(row('NY.ST')) && /\| \*\*KÖP\*\* \| 0 → 5,0 % \| Välj bolag i screenern \| 4 500 kr \|/.test(row('Dagligvaror')), 'köp: ' + r.rows.join('\n'));
+    assert(/SÄLJ \| 2,3 % \| Struken: 2 000 kr är under din minsta affär/.test(row('C.ST')) && /Struken: amerikansk ETF/.test(row('SPY')) && /Struken: kursen gick inte att hämta/.test(row('HITTEPÅ')) && /_AI:n nämnde inte innehavet_/.test(row('0P1.ST')), 'struket: ' + r.rows.join('\n'));
+    const t = r.saved.replace(/\s/g, ' ');
+    assert(/^_Byggde på: .*?_ {2}### Orderlista .*### 1\. Åtgärder/.test(t) && /\*\*Kassan:\*\* 10 000 kr \+ månadens sparande 3 000 kr \+ sålt 32 000 kr − köpt 13 491 kr − avgifter 164 kr = \*\*31 345 kr\*\*, 35 % av portföljen\./.test(t), 'kassan: ' + t.slice(0, 2600));
+    assert(/\*\*Fördelningen efteråt:\*\* Aktier 65 % \(mål 50–70 %\) · Räntor och kassa 35 % \(mål 30–50 %\) · Guld 0 % \(mål 0–10 %\)\./.test(t) && /\*\*Risken efteråt:\*\* .*\(nu −\d+ %\)/.test(t) && !/över målet|under målet/.test(t), 'efteråt: ' + t.slice(0, 2600));
+    assert(r.logged === 'A.ST MINSKA,b SÄLJ,C.ST SÄLJ,NY.ST KÖP, KÖP,SPY KÖP,HITTEPÅ KÖP'.replace(', KÖP', ',null KÖP') && /Orderlista.*Sälj 120 av 300.*1\. Åtgärder/.test(r.shown) && r.needs === 'Sök.', 'logg, vy och behov: ' + [r.logged, r.needs, r.shown.slice(0, 300)].join(' / '));
+    assert(/Köpen kostar [\d ]+ kr mer än det finns pengar till/.test(r.over) && /Aktier blir \d+ %, över målet 50–70 % i din profil/.test(r.over) && /Du äger 3 bolag direkt efter affärerna, färre än dina 4/.test(r.over) && r.keep === 'ÖKA', 'kontrollerna: ' + r.keep + r.over.slice(0, 2400));
+    assert(!r.none[0] && /Orderlistan gick inte att räkna/.test(r.none[1]) && r.none[2] === null && /i stället för att uppskatta ett värdetapp/.test(r.none[3]) && /Risken gick inte att räkna/.test(r.noCard), 'utan målvikter och historik: ' + JSON.stringify([r.none.slice(0, 3), r.noCard]));
+    assert(/\| \*\*MINSKA\*\* \| 34 → 21 % \| Sälj 4 av 10,50 \| 400 kr/.test(r.fund[0]) && !/sparande|i din profil|Fördelningen/.test(r.fund[0]) && !r.fund[1] && r.fund[2], 'AI-fonden: ' + JSON.stringify(r.fund));
+    assert(r.dates[0] === '07-03=2 07-06=3 07-07=4 07-08=4' && r.dates[1] === '07-02=1 07-06=2 07-07=3 07-08=4', 'valutakursens datum: ' + r.dates.join(' / '));
+    assert(r.deep === 'Oro,false,true', 'djupanalysens marknadsdata: ' + r.deep);
+    assert(r.history[0] === '90,9,10,7,5,5000,1500,' && r.history[1] === '90,9,10,5.3,5,6000,2000,', 'djupanalysens historik: ' + r.history.join(' / '));
+    assert(r.gap === 'Historiska multiplar gick inte att räkna, eftersom bokslutssiffrorna saknas.,true,false', 'saknad historik: ' + r.gap);
   });
 
   await check('ett fel hos Yahoo ser inte ut som "inga bolag matchar"', async () => {

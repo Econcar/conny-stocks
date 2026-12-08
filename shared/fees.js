@@ -22,8 +22,8 @@ function cheapestCourtage(amount, currency) {
   return { name: COURTAGE_CLASSES[fees.indexOf(fee)], fee };
 }
 
-// Hela avgiften i kronor: courtage och växling. rate = kronor per enhet av handelsvalutan.
-const tradeFee = (valueSek, currency, rate) => cheapestCourtage(valueSek / rate, currency).fee * rate + valueSek * fxFee(currency);
+// Hela avgiften i kronor: courtage och växling. rate = kronor per enhet av handelsvalutan. fund = vanlig fond, bara växling.
+const tradeFee = (valueSek, currency, rate, fund) => (fund ? 0 : cheapestCourtage(valueSek / rate, currency).fee * rate) + valueSek * fxFee(currency);
 
 // Det mesta som går att köpa för ett belopp i kronor när avgiften ska rymmas i det.
 const valueAfterFee = (amountSek, currency, rate) => Math.max(0, ...courtageFor(currency).map(([pct, min]) =>

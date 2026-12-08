@@ -75,21 +75,13 @@ const deepR1 = v => deepOk(v) ? Math.round(v * 10) / 10 : null;
 const deepR2 = v => deepOk(v) ? Math.round(v * 100) / 100 : null;
 const deepMn = v => deepOk(v) ? Math.round(v / 1e6) : null; // belopp i miljoner
 
-// Pris, 1/3-månadersförändring och läge mot 50-dagarssnitt ur en spark-serie (3 mån dagsdata).
-function deepTrend(d, dec = 2) {
-  if(!d || d.price == null) return null;
-  const c = d.closes || [], n = c.length;
-  const pct = past => past ? deepR1((d.price - past) / past * 100) : null;
-  const last50 = c.slice(-50);
-  const sma50 = last50.length >= 20 ? last50.reduce((a, b) => a + b, 0) / last50.length : null;
-  return { value: +d.price.toFixed(dec), chg_1m_pct: n > 21 ? pct(c[n-22]) : null,
-           chg_3m_pct: n ? pct(c[0]) : null, vs_50d_avg_pct: sma50 ? pct(sma50) : null };
-}
-
 // Årsbokslut (4–5 år) ur Yahoos fundamentals-timeseries – underlaget för
 // vinstkvalitet (FCF vs nettoresultat, capex, SBC) och historiska multiplar.
+// Yahoo slutade leverera omsättning, EBITDA och antal aktier (TotalRevenue, EBITDA, DilutedAverageShares) i serien, upptäckt
+// 2026-12-08. Saknas de räknas de fram ur fälten på sista raden, se deepHistory.
 const DEEP_TS_TYPES = ['TotalRevenue','NetIncome','FreeCashFlow','CapitalExpenditure','StockBasedCompensation',
-  'EBITDA','NetDebt','InterestExpense','DilutedEPS','DilutedAverageShares'];
+  'EBITDA','NetDebt','InterestExpense','DilutedAverageShares',
+  'OperatingRevenue','EBIT','ReconciledDepreciation','OrdinarySharesNumber'];
 async function fetchAnnualFundamentals(ticker) {
   const p2 = Math.floor(Date.now() / 1000) + 86400;
   const url = `https://query1.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/${encodeURIComponent(ticker)}` +
@@ -110,23 +102,30 @@ async function fetchAnnualFundamentals(ticker) {
 
 // Multiplar per räkenskapsår, räknade på kursen vid bokslutsmånadens slut. Bara när
 // rapport- och handelsvaluta är samma – annars blir kvoterna meningslösa.
-function deepHistory(ann, monthClose, priceCur) {
+// Utan antal aktier i snitt under året används medelvärdet av årets början och slut. Det ger vinsten per aktie på någon
+// procent när (Apple 2024: 6,11, Volvo 2024: 24,78, båda som rapporterat). sharesNow = dagens börsvärde / kurs: ett
+// depåbevis kan vara flera aktier (Shell: två) eller en del av en (Astra: en halv), och kursen gäller beviset.
+function deepHistory(ann, monthClose, priceCur, sharesNow) {
   if(!ann || !ann.rows.length) return null;
   const same = !!(ann.currency && priceCur && ann.currency === priceCur);
-  return ann.rows.map(r => {
-    const px = same ? monthClose[r.period.slice(0, 7)] : null;
-    const mcap = (px != null && r.DilutedAverageShares) ? px * r.DilutedAverageShares : null;
+  const count = (r, prev) => r.DilutedAverageShares || (r.OrdinarySharesNumber ? (r.OrdinarySharesNumber + ((prev && prev.OrdinarySharesNumber) || r.OrdinarySharesNumber)) / 2 : null);
+  const latest = ann.rows.map(r => count(r)).filter(Boolean).pop(), ratio = latest && sharesNow ? latest / sharesNow : 1;
+  const perPaper = ratio >= 1.5 ? Math.round(ratio) : ratio <= 0.67 ? 1 / Math.round(1 / ratio) : 1;
+  return ann.rows.map((r, i) => {
+    const px = same ? monthClose[r.period.slice(0, 7)] : null, shares = (count(r, ann.rows[i - 1]) || 0) / perPaper || null;
+    const ebitda = r.EBITDA != null ? r.EBITDA : r.EBIT != null && r.ReconciledDepreciation != null ? r.EBIT + r.ReconciledDepreciation : null;
+    const mcap = (px != null && shares) ? px * shares : null;
     const ev = (mcap != null && r.NetDebt != null) ? mcap + r.NetDebt : null;
     return {
       fiscal_year_end: r.period,
-      revenue_mn: deepMn(r.TotalRevenue), net_income_mn: deepMn(r.NetIncome), fcf_mn: deepMn(r.FreeCashFlow),
-      capex_mn: deepMn(r.CapitalExpenditure), sbc_mn: deepMn(r.StockBasedCompensation), ebitda_mn: deepMn(r.EBITDA),
-      net_debt_mn: deepMn(r.NetDebt), interest_expense_mn: deepMn(r.InterestExpense), eps_diluted: deepR2(r.DilutedEPS),
+      revenue_mn: deepMn(r.TotalRevenue != null ? r.TotalRevenue : r.OperatingRevenue), net_income_mn: deepMn(r.NetIncome), fcf_mn: deepMn(r.FreeCashFlow),
+      capex_mn: deepMn(r.CapitalExpenditure), sbc_mn: deepMn(r.StockBasedCompensation), ebitda_mn: deepMn(ebitda),
+      net_debt_mn: deepMn(r.NetDebt), interest_expense_mn: deepMn(r.InterestExpense), eps: shares && r.NetIncome != null ? deepR2(r.NetIncome / shares) : null,
       fcf_to_net_income_pct: (r.FreeCashFlow != null && r.NetIncome > 0) ? deepR1(r.FreeCashFlow / r.NetIncome * 100) : null,
       price_at_fy_end: deepR2(px),
-      pe: (px != null && r.DilutedEPS > 0) ? deepR1(px / r.DilutedEPS) : null,
+      pe: (mcap && r.NetIncome > 0) ? deepR1(mcap / r.NetIncome) : null,
       fcf_yield_pct: (mcap && r.FreeCashFlow != null) ? deepR1(r.FreeCashFlow / mcap * 100) : null,
-      ev_ebitda: (ev != null && r.EBITDA > 0) ? deepR1(ev / r.EBITDA) : null
+      ev_ebitda: (ev != null && ebitda > 0) ? deepR1(ev / ebitda) : null
     };
   });
 }
@@ -226,17 +225,12 @@ async function deepDecisionContext(ticker, company, cio) {
 // Context Aggregator: ett strukturerat JSON-underlag inför anropet.
 async function buildDeepAnalysisContext(ticker, name) {
   const f = (currentStockMeta && currentStockMeta.fund) || await fetchFundamentals(ticker) || {};
-  const [chart, ann, perf, insider, spark, rates, kpif, cpiUs, riskDaily, mega, news] = await Promise.all([
+  const [chart, ann, perf, insider, market, mega, news] = await Promise.all([
     fetchYahoo(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker)}?interval=1mo&range=10y`).catch(() => null),
     fetchAnnualFundamentals(ticker).catch(() => null),
     buildPerfContext(ticker),
     deepInsider(ticker, name, f),
-    fetchSparkData(['^TNX','BZ=F','SEK=X','^VIX','^VXN','^SKEW','GC=F','HG=F','HYG'], '3mo', '1d').catch(() => ({})),
-    fetch('/api/rates').then(r => r.json()).catch(() => ({})),
-    fetchScbKpif(),
-    fetchFred('CPIAUCSL', 'pc1'),
-    (cloudEnabled && sb) ? sb.from('risk_analysis').select('date,analysis').order('date', { ascending: false }).limit(1)
-      .then(r => (r.data && r.data[0]) || null, () => null) : null,
+    marketBlock(),
     deepMegatrends(ticker, name),
     deepNews(ticker)
   ]);
@@ -248,13 +242,14 @@ async function buildDeepAnalysisContext(ticker, name) {
   const price = meta.regularMarketPrice != null ? meta.regularMarketPrice : null;
   const monthClose = {};
   if(cr) {
-    const ts = cr.timestamp || [], cl = (cr.indicators.quote[0].close || []), off = meta.gmtoffset || 0;
-    ts.forEach((t, i) => { if(cl[i] != null) monthClose[new Date((t + off) * 1000).toISOString().slice(0, 7)] = cl[i]; });
+    // Månadens stämpel är midnatt den första i börsens tidszon, sommar- eller vintertid. Tolv timmar senare är det rätt
+    // månad överallt. (Dagens tidsskillnad gav fel månad för halva året, så brutna räkenskapsår fick fel kurs.)
+    const ts = cr.timestamp || [], cl = cr.indicators.quote[0].close || [];
+    ts.forEach((t, i) => { if(cl[i] != null) monthClose[new Date((t + 43200) * 1000).toISOString().slice(0, 7)] = cl[i]; });
   }
 
   const netDebt = (f.debt != null && f.cash != null) ? f.debt - f.cash : null;
-  const withBand = (d, band, dec) => { const t = deepTrend(d, dec); return t && band ? { ...t, regime: band(d.price).text } : t; };
-  const tnx = spark['^TNX'];
+  const history = deepHistory(ann, monthClose, cur, f.mcap && price ? f.mcap / (price / normPriceCurrency(cur).div) : null);
 
   return {
     as_of: new Date().toISOString().slice(0, 10),
@@ -279,29 +274,12 @@ async function buildDeepAnalysisContext(ticker, name) {
                   count: f.numAnalysts || null, recommendation: f.recommendation || null },
       description: f.description ? f.description.slice(0, 1500) : null
     },
-    historical_annual: deepHistory(ann, monthClose, cur),
+    historical_annual: history,
     historical_note: ann && ann.currency && cur && ann.currency !== cur
-      ? `Rapportvaluta ${ann.currency} skiljer sig från handelsvaluta ${cur} – historiska multiplar ej beräknade.` : null,
+      ? `Rapportvaluta ${ann.currency} skiljer sig från handelsvaluta ${cur} – historiska multiplar ej beräknade.`
+      : !history || !history.some(h => h.pe || h.ev_ebitda || h.fcf_yield_pct) ? 'Historiska multiplar gick inte att räkna, eftersom bokslutssiffrorna saknas.' : null,
     insider_trading: insider,
-    macro: {
-      us_10y_yield_pct: tnx ? { value: deepR2(tnx.price), value_3m_ago: deepR2((tnx.closes || [])[0]) } : null,
-      fed_funds_target_pct: rates.fed ? { low: rates.fed.low, high: rates.fed.high, effr: rates.fed.effr, as_of: rates.fed.date || null } : null,
-      riksbank_policy_rate_pct: rates.riksbank ? { value: rates.riksbank.rate, as_of: rates.riksbank.date || null } : null,
-      ecb_main_rate_pct: rates.ecb ? { value: rates.ecb.rate, as_of: rates.ecb.date || null } : null,
-      se_kpif_yoy_pct: kpif ? { value: deepR1(kpif.value), period: kpif.period } : null,
-      us_cpi_yoy_pct: cpiUs ? { value: deepR1(cpiUs.value), as_of: cpiUs.date || null } : null,
-      brent_usd: deepTrend(spark['BZ=F']),
-      usdsek: deepTrend(spark['SEK=X'], 3)
-    },
-    risk_regime: {
-      vix: withBand(spark['^VIX'], vixBand, 1),
-      vxn: withBand(spark['^VXN'], null, 1),
-      skew: withBand(spark['^SKEW'], skewBand, 0),
-      gold_usd_oz: deepTrend(spark['GC=F'], 0),
-      copper_usd_lb: deepTrend(spark['HG=F']),
-      hyg_high_yield_etf: deepTrend(spark['HYG']),
-      engine_daily_assessment: riskDaily ? { date: riskDaily.date, text: (riskDaily.analysis || '').slice(0, 1500) } : null
-    },
+    market,
     megatrends: mega,
     news
   };
@@ -314,12 +292,13 @@ function deepUserMessage(ctx, client) {
 Om underlaget:
 - Fält som slutar på _mn är belopp i miljoner i bolagets rapportvaluta (financial_currency). Börsvärde, EV och kurser är i handelsvalutan (currency).
 - Skiljer sig valutorna åt är EV, EV/EBITDA, P/S, P/B, forward P/E och FCF-yield redan omräknade av plattformen där det behövs; currency_note visar kursen eller varför ett tal saknas. Räkna inte om dem själv.
-- historical_annual är bolagets räkenskapsår, 4–5 år bakåt (mer historik finns inte). Multiplarna där är beräknade på kursen vid respektive bokslut och är underlaget för 4–5-årssnitten.
-- risk_regime-serierna visar värde, förändring 1 och 3 månader samt läge mot 50-dagarssnitt. HYG är en high yield-kreditfond: fallande HYG = vidgade kreditspreadar.
+- historical_annual är bolagets räkenskapsår, 4–5 år bakåt (mer historik finns inte). Multiplarna där är beräknade på kursen vid respektive bokslut och är underlaget för 4–5-årssnitten.${ctx.historical_note ? ' historical_note säger varför de saknas för det här bolaget. Skriv det i avsnitt 5 i stället för att uppskatta ett snitt.' : ''}
+- market är dagens marknadsdata, samma som CIO-analysen bygger på. risk_and_credit i den är riskbarometern.
+${CIO_SERIES_NOTES}
 - Sektorkollegor ingår inte i underlaget.
 - ${client && client !== 'test' ? 'Rekommendationen i avsnitt 1 ska gälla på klientens horisont. Marknadsläget de närmaste månaderna hör hemma i avsnitt 7. Det får påverka ingångsnivån, men inte ensamt avgöra om aktien är Köp, Avvakta eller Sälj.'
     : 'Skriv i avsnitt 1 vilken horisont rekommendationen gäller.'}${ctx.cio_directive ? `
-- cio_directive är plattformens gällande makrosyn (allocation = råden i fast form, age_days = hur gammal den är). Tillämpa den på bolaget i avsnitt 2 och 7 i stället för att härleda en egen regim. Säger siffrorna i macro eller risk_regime tydligt emot den skriver du det i en mening, men håll fast vid direktivet.${cioHeldText(ctx.cio_directive, 'Låt det inte ensamt bära tesen.')}` : ''}${ctx.portfolio ? `
+- cio_directive är plattformens gällande makrosyn (allocation = råden i fast form, age_days = hur gammal den är). Tillämpa den på bolaget i avsnitt 2 och 7 i stället för att härleda en egen regim. Säger siffrorna i market tydligt emot den skriver du det i en mening, men håll fast vid direktivet.${cioHeldText(ctx.cio_directive, 'Låt det inte ensamt bära tesen.')}` : ''}${ctx.portfolio ? `
 - portfolio är klientens portfölj i procent, med fondernas innehåll inräknat. this_company är vad som redan ägs av bolaget, direkt och via fonder (null = inget). Rekommendationen i avsnitt 1 gäller aktien i sig. Skriv sedan i avsnitt 7 vad den betyder för just den här portföljen: ${ctx.portfolio.allocation_targets ? 'om aktiedelen har plats för ett köp (allocation_targets: now_pct är läget och target_pct målet enligt klientens profil), ' : ''}vad ett köp gör med vikten i sektorn (company_sector), om det fyller ett behov i needs, och om bolaget redan ägs, om innehavet ska ökas, behållas eller minskas. Ange inga belopp.` : ''}${ctx.triage ? `
 - triage är varför AI-triagen valde ut bolaget. Pröva skälen mot siffrorna i stället för att utgå från dem.` : ''}${ctx.previous_deep_analysis ? `
 - previous_deep_analysis är vårt förra utlåtande och kursen då. Säg i avsnitt 1 om du ändrar det, och vad som har hänt sedan dess.` : ''}

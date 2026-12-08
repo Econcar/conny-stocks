@@ -9,6 +9,38 @@ Nyast först. Poster som ångrats stryks inte — de får en rad om vad som ersa
 
 ---
 
+### 2026-12-08 · Appen räknar orderlistan och portföljens risk, och alla steg får samma marknadsdata
+
+**Orderlistan:** modellen anger en målvikt per innehav, och appen räknar antal, belopp, avgift och kassa
+(`shared/orders.js`). Det följer beslutet 2026-07-11 att appen räknar och AI:n tolkar. Målvikten gäller portföljen
+efter affärerna med månadens sparande inräknat, så att allt blir 100 % och texten stämmer med tabellen. En åtgärd som
+inte går att räkna eller är mindre än profilens minsta affär stryks och visas med skälet. Den rättas aldrig i
+tysthet. Listan sparas som text med genomlysningen, eftersom kurserna är andra i morgon. BEHÅLL loggas inte längre i
+AI:ns träffsäkerhet: varje innehav har nu en post, och de räknades ändå varken som träff eller miss.
+
+**Risken** (`shared/risk.js`) är vad dagens innehav hade gjort de senaste fem åren, i kronor. Tidigare bad prompten om
+ett värdetapp utifrån VIX och SKEW, och modellen hittade på siffran. Tre val:
+- **Dagens vikter hela vägen bakåt,** inte dagens antal aktier. Annars väger det som stigit mest nästan inget när det föll.
+- **Tvåveckorsperioder** för svängningar och känslighet. Dag för dag ser en global indexfond ut att bara följa
+  världsindex till 80 %, eftersom den prissätts före New Yorks stängning.
+- **Tillgångsslaget ersätter saknad historik** (världsindex, guld eller stillastående räntor). Andelen egna kurser visas
+  när den är låg.
+
+**Kostnad:** fem år rymmer ingen krasch. Därför visas också vad portföljen väntas tappa om världsindex faller 30 %, som
+det gjorde i kronor våren 2020. Det är en rak uppräkning av känsligheten, inte en prognos.
+
+**Marknadsdatan** i genomlysningen och djupanalysen är samma block som CIO-analysen bygger på (`marketBlock`), i stället
+för egna uttag. Djupanalysen får inte längre motorns dagliga risktext. Den var en andra åsikt bredvid CIO-direktivet.
+
+**Yahoos valutakurser** är dagens öppning, alltså gårdagens stängning. `fetchSparkSeries` flyttar dem till handelsdagen
+före. Det prövades mot kvoten mellan AstraZeneca i Stockholm och i London, som stänger samtidigt.
+
+**Djupanalysens bokslutshistorik:** Yahoo levererar inte längre omsättning, EBITDA, vinst per aktie och antal aktier i
+serien, så alla historiska multiplar var tomma. De räknas nu ur rörelseresultat, avskrivningar och antalet aktier vid
+årets början och slut. Antalet jämförs med dagens börsvärde, eftersom ett depåbevis kan motsvara flera aktier.
+
+---
+
 ### 2026-12-08 · Investerarprofil, och rollerna arbetar för en privatperson i stället för en fond
 
 **Rollerna:** genomlysningen, triagen och djupanalysen var skrivna åt en "absolutavkastande fond", en

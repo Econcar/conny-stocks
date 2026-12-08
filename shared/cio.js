@@ -372,6 +372,14 @@ function buildCioContext({ spark = {}, rates = {}, macro = {}, megatrends = [], 
   return { ...ctx, missing_data: cioMissingData(ctx) };
 }
 
+// Hur marknadsserierna läses. Genomlysningen och djupanalysen får samma serier och samma förklaring (marketBlock i js/portfolio.js).
+const CIO_SERIES_NOTES = `- Serierna visar senaste värde, förändring 1/3/6 månader och läge mot 50-dagarssnitt. Räntor anges i procent och deras förändring i procentenheter (_pp).
+- swedish_rates är Riksbankens noteringar för svenska statsskuldväxlar (1/3/6 mån) och statsobligationer (2/5/10 år) – senaste värde, utan historik.
+- sek_perspective: riskfree_sek_3m_pct = klientens riskfria ränta. real_riskfree_sek_3m_pp = den minus KPIF. us_minus_se_3m_pp ≈ årlig kostnad för att valutasäkra dollar till kronor (och det klienten ger upp genom att stanna i SEK). us_minus_se_10y_pp = räntegapet på lång sikt.
+- usdsek och eursek: stigande värde = svagare krona (utländska tillgångar blir värda mer i SEK).
+- copper_gold_ratio_x1000 = kopparpris (USD/lb) / guldpris (USD/oz) × 1000. Stigande kvot = konjunkturoptimism, fallande = flykt till säkerhet.
+- hyg_ief_ratio = high yield-kredit (HYG) / medellånga statsobligationer (IEF). Fallande kvot = vidgade kreditspreadar.`;
+
 function cioUserMessage(ctx) {
   const listed = o => Object.entries(o).map(([name, d]) => `${name} = ${d.desc || d}`).join('; ');
   const since = ctx.previous && (ctx.previous.date === ctx.as_of ? 'förra analysen i dag' : ctx.previous.date);
@@ -380,12 +388,7 @@ function cioUserMessage(ctx) {
 Klienten är en svensk privatperson som räknar i SEK och handlar via Avanza (ISK).
 
 Om underlaget:
-- Serierna visar senaste värde, förändring 1/3/6 månader och läge mot 50-dagarssnitt. Räntor anges i procent och deras förändring i procentenheter (_pp).
-- swedish_rates är Riksbankens noteringar för svenska statsskuldväxlar (1/3/6 mån) och statsobligationer (2/5/10 år) – senaste värde, utan historik.
-- sek_perspective: riskfree_sek_3m_pct = klientens riskfria ränta. real_riskfree_sek_3m_pp = den minus KPIF. us_minus_se_3m_pp ≈ årlig kostnad för att valutasäkra dollar till kronor (och det klienten ger upp genom att stanna i SEK). us_minus_se_10y_pp = räntegapet på lång sikt.
-- usdsek och eursek: stigande värde = svagare krona (utländska tillgångar blir värda mer i SEK).
-- copper_gold_ratio_x1000 = kopparpris (USD/lb) / guldpris (USD/oz) × 1000. Stigande kvot = konjunkturoptimism, fallande = flykt till säkerhet.
-- hyg_ief_ratio = high yield-kredit (HYG) / medellånga statsobligationer (IEF). Fallande kvot = vidgade kreditspreadar.
+${CIO_SERIES_NOTES}
 - headlines är AI-triagerade nyheter från de senaste dagarna, marknadsbreda före bolagsnyheter (impact 0–1 = bedömd kurspåverkan, reports = antal artiklar om samma händelse).
 - megatrends är plattformens temaanalyser. De är skrivna utan kursdata och kan vara en vecka gamla (date). Säger de emot siffrorna i underlaget gäller siffrorna.
 - null eller saknade fält betyder att datan inte gick att hämta. Hitta inte på siffror för dem, säg att de saknas.${ctx.missing_data.length ? `

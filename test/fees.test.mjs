@@ -21,6 +21,8 @@ test('avgiften: lägsta courtage, rörligt courtage och växling', () => {
   assert.equal(fee(10000, 'SEK', 1), 25);         // Mini 0,25 %
   assert.equal(fee(30000, 'SEK', 1), 45);         // Small 0,15 %
   assert.equal(fee(500000, 'SEK', 1), 99);        // Fast pris
+  assert.equal(fee(10000, 'SEK', 1, true), 0);    // vanlig fond
+  assert.equal(fee(10000, 'EUR', 11, true), 25);  // fond i euro: bara växling
   assert.equal(fee(10000, 'USD', 10), 50);        // 1 000 USD: Mini 2,50 USD, plus växling 25 kr
   assert.equal(fee(40000, 'USD', 10), 160);       // 4 000 USD: Small 6 USD, plus växling 100 kr
   assert.equal(fee(30000, 'DKK', 1.5), 133.5);    // 20 000 DKK: Small 39 DKK, plus växling 75 kr
