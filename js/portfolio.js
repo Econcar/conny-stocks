@@ -116,7 +116,8 @@ function ingestPortfolioCells(cellRows){
   const idx = { namn:find('namn'), kort:find('kortnamn'), vol:find('volym','antal'),
     gav, gavSek, val:find('valuta'), isin:find('isin'), mark:find('marknad'),
     mv:find('marknadsvärde','marknadsvarde') };
-  const rows = [];
+  // Papper som redan finns i portföljen behåller sin ticker, även en som rättats för hand.
+  const known = new Map(portfolio.filter(h => h.isin).map(h => [h.isin, h.ticker])), rows = [];
   for(let i = hi+1; i < cellRows.length; i++){
     const c = cellRows[i].map(x => x.trim());
     if(c.length < 2) continue;
@@ -133,11 +134,26 @@ function ingestPortfolioCells(cellRows){
       gavSek: pfNum(idx.gavSek >= 0 ? c[idx.gavSek] : null),
       mv: pfNum(idx.mv >= 0 ? c[idx.mv] : null),
       currency: (idx.val >= 0 ? c[idx.val] : '') || '',
-      ticker: avanzaToYahoo(kort, marknad)
+      ticker: known.get(isin) || avanzaToYahoo(kort, marknad)
     });
   }
   pfParsed = rows;
   renderPortfolioMap();
+  if(rows.length) return verifyPortfolioTickers();
+}
+
+// Vad som skiljer den inlästa filen från det som är sparat. Samma papper känns igen på ISIN, annars på namnet. Flera rader
+// (konton) med samma papper räknas ihop. → { added, removed, changed: [{ name, from, to }], same }
+function portfolioDiff(saved, rows){
+  const sum = list => { const m = new Map(); for(const h of list) { const name = h.name || h.namn || h.ticker, k = h.isin || name.toLowerCase(), e = m.get(k) || { name, qty: 0 }; e.qty += h.qty || 0; m.set(k, e); } return m; };
+  const old = sum(saved), out = { added: [], removed: [], changed: [], same: 0 };
+  for(const [k, h] of sum(rows)) {
+    const key = old.has(k) ? k : [...old.keys()].find(x => old.get(x).name.toLowerCase() === h.name.toLowerCase()), was = old.get(key);
+    old.delete(key);
+    if(!was) out.added.push(h.name); else if(Math.abs(was.qty - h.qty) > 0.001) out.changed.push({ name: h.name, from: was.qty, to: h.qty }); else out.same++;
+  }
+  out.removed = [...old.values()].map(h => h.name);
+  return out;
 }
 
 function parsePortfolioPaste(){
@@ -220,6 +236,7 @@ async function fetchHoldingInfo(tickers){
   return out;
 }
 
+// Steget mellan inläst och sparat: vad som ändras, vilken Yahoo-ticker varje innehav får, och knappen Spara.
 function renderPortfolioMap(){
   const el = document.getElementById('pf-map');
   if(!pfParsed.length){ el.innerHTML = '<div class="info-msg">Hittade inga rader. Kontrollera att du kopierade hela tabellen (inkl. rubrikraden med Namn/Kortnamn/ISIN).</div>'; return; }
@@ -232,20 +249,25 @@ function renderPortfolioMap(){
       <td style="text-align:right">${r.gav != null ? fmtSekNum(r.gav,2) : '–'} ${escHtml(r.currency)}</td>
       <td style="font-size:11px;color:var(--text3);font-family:var(--mono)">${escHtml(r.isin)}</td>
     </tr>`).join('');
+  const d = portfolio.length ? portfolioDiff(portfolio, pfParsed) : null, list = (label, items) => items.length ? `<br><b>${label}:</b> ${items.map(escHtml).join(', ')}` : '';
   el.innerHTML = `
-    <div class="pf-card">
+    <div class="pf-card" style="border-color:var(--amber)">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:12px;flex-wrap:wrap">
-        <div style="font-weight:600">Kontrollera tickers (${pfParsed.length} innehav)</div>
+        <div style="font-weight:600;font-size:15px">${pfParsed.length} innehav inlästa, men <span style="color:var(--amber)">inte sparade än</span></div>
         <div style="display:flex;gap:8px">
-          <button class="action-btn" onclick="verifyPortfolioTickers(this)">Verifiera via Yahoo</button>
-          <button class="action-btn" onclick="savePortfolio()">Spara portfölj</button>
+          <button class="ghost-btn" id="pf-verify-btn" onclick="verifyPortfolioTickers()">Verifiera via Yahoo</button>
+          <button class="action-btn" id="pf-save-btn" onclick="savePortfolio()">Spara portfölj</button>
         </div>
       </div>
-      <div style="overflow-x:auto"><table class="pf-table">
+      <div style="font-size:13px;line-height:1.7;color:var(--text2);margin-bottom:10px">${!d ? 'Stäm av listan och tryck på Spara portfölj.' : `Tills du trycker på Spara portfölj visar sidan den förra importen.${list('Nytt', d.added)}${list('Finns inte i filen och tas bort', d.removed)}${
+        list('Ändrat antal', d.changed.map(c => `${c.name} ${fmtSekNum(c.from, 0)} → ${fmtSekNum(c.to, 0)}`))}${d.added.length + d.removed.length + d.changed.length ? `<br>${d.same} innehav har samma antal som förut.` : '<br>Antalen är desamma som förut.'}`}</div>
+      <div id="pf-verify-msg"></div>
+      <details${d ? '' : ' open'}><summary style="cursor:pointer;color:var(--accent);font-size:12px;user-select:none">Visa alla ${pfParsed.length} innehav och deras tickers</summary>
+      <div style="overflow-x:auto;margin-top:8px"><table class="pf-table">
         <thead><tr><th></th><th style="text-align:left">Namn</th><th style="text-align:left">Yahoo-ticker</th><th style="text-align:right">Antal</th><th style="text-align:right">GAV</th><th style="text-align:left">ISIN</th></tr></thead>
         <tbody>${rows}</tbody>
       </table></div>
-      <div class="info-msg" style="margin-top:10px">Justera Yahoo-tickern om någon ser fel ut (t.ex. <b>VOLV-B.ST</b>, <b>CS.PA</b>, <b>AMZN</b>). <b>Verifiera via Yahoo</b> slår upp varje ISIN och fyller i rätt symbol automatiskt. Bocka ur innehav du inte vill spara.</div>
+      <div class="info-msg" style="margin-top:10px">Tickern styr vilken kurs som hämtas. Ändra den om den ser fel ut (t.ex. <b>VOLV-B.ST</b>, <b>CS.PA</b>, <b>AMZN</b>). Bocka ur innehav du inte vill spara.</div></details>
     </div>`;
 }
 
@@ -285,22 +307,26 @@ async function resolveBestTicker(row){
 
 // Behåll tickers som redan ger kursdata (t.ex. rätt hemmabörs från Kortnamn+Marknad);
 // slå bara upp de som saknar data. Så klobbras inte GOOGL till 1GOOGL.MI m.m.
-async function verifyPortfolioTickers(btn){
-  const old = btn.textContent; btn.disabled = true;
-  btn.textContent = 'Kontrollerar kurser…';
-  const inputs = pfParsed.map((_,i) => document.getElementById('pf-tk-'+i));
-  const cur = [...new Set(inputs.map(inp => inp && inp.value.trim()).filter(Boolean))];
-  const have = await fetchQuotesChunked(cur);
-  let n = 0;
-  for(let i = 0; i < pfParsed.length; i++){
-    const inp = inputs[i]; if(!inp) continue;
-    const tk = inp.value.trim();
-    if(tk && have[tk] && have[tk].price != null) continue; // fungerar redan – rör inte
-    n++; btn.textContent = `Slår upp saknade (${n})…`;
-    const cand = await resolveBestTicker(pfParsed[i]);
-    if(cand) inp.value = cand;
-  }
-  btn.textContent = old; btn.disabled = false;
+// Körs av sig själv när en fil lästs in. Spara väntar så länge, annars sparas fonderna utan kurs.
+async function verifyPortfolioTickers(){
+  const btn = document.getElementById('pf-verify-btn'), save = document.getElementById('pf-save-btn'), msg = document.getElementById('pf-verify-msg');
+  if(!btn) return;
+  btn.disabled = save.disabled = true; btn.textContent = 'Kontrollerar kurser…';
+  const inputs = pfParsed.map((_,i) => document.getElementById('pf-tk-'+i)), tickers = () => inputs.map(inp => inp.value.trim()), priced = (have, tk) => tk && have[tk] && have[tk].price != null;
+  try {
+    const have = await fetchQuotesChunked([...new Set(tickers().filter(Boolean))]);
+    let n = 0;
+    for(const [i, inp] of inputs.entries()){
+      if(priced(have, inp.value.trim())) continue; // fungerar redan – rör inte
+      btn.textContent = `Slår upp saknade (${++n})…`;
+      const cand = await resolveBestTicker(pfParsed[i]);
+      if(cand) inp.value = cand;
+    }
+    if(n) Object.assign(have, await fetchQuotesChunked([...new Set(tickers().filter(t => t && !have[t]))]));
+    const missing = pfParsed.filter((_, i) => !priced(have, inputs[i].value.trim())).map(r => r.namn);
+    msg.innerHTML = missing.length ? `<div class="info-msg" style="background:rgba(245,158,11,0.08);border-color:rgba(245,158,11,0.25);color:var(--amber)">Hittar ingen kurs för ${escHtml(missing.join(', '))}. Öppna listan och skriv rätt Yahoo-ticker, annars räknas de inte med i värdet.</div>` : '';
+    if(missing.length) document.querySelector('#pf-map details').open = true;
+  } finally { btn.textContent = 'Verifiera via Yahoo'; btn.disabled = save.disabled = false; }
 }
 
 async function savePortfolio(){
@@ -334,7 +360,7 @@ async function savePortfolio(){
     mv: Object.fromEntries(list.filter(h => h.mv != null).map(h => [h.ticker, h.mv])), gav_sek: Object.fromEntries(list.filter(h => h.gavSek != null).map(h => [h.ticker, h.gavSek])) });
   const res = await pushPortfolioCloud(list);
   document.getElementById('pf-paste').value = '';
-  document.getElementById('pf-map').innerHTML = '';
+  document.getElementById('pf-map').innerHTML = `<div class="info-msg" style="background:rgba(34,197,94,0.08);border-color:rgba(34,197,94,0.25);color:var(--green)">✓ ${list.length} innehav sparade.</div>`;
   pfParsed = [];
   await renderPortfolio();
   if(res && res.ok === false) alert('Portföljen sparades lokalt, men molnsynk misslyckades: ' + (res.error || 'okänt fel') + '\nInnehaven visas ändå.');
@@ -450,7 +476,7 @@ function setPfPeriod(p){ pfPeriod = p; renderPortfolioTable(); }
 const PF_COL_DEFS = {
   qty:    { label:'Antal', val:r=>r.h.qty, cell:r=>`<td style="text-align:right">${r.h.qty!=null?fmtSekNum(r.h.qty,0):'–'}</td>` },
   gav:    { label:'GAV', val:r=>r.h.gav, cell:r=>`<td style="text-align:right">${r.h.gav!=null?fmtSekNum(r.h.gav,2):'–'} ${escHtml(r.h.currency||'')}</td>` },
-  price:  { label:'Kurs', val:r=>r.price, cell:r=>`<td style="text-align:right">${r.price!=null?fmtSekNum(r.price,2):'–'}</td>` },
+  price:  { label:'Kurs', val:r=>r.price, cell:r=>`<td style="text-align:right">${r.price!=null?fmtSekNum(r.price,2):'–'}${r.price!=null&&r.priceCcy!==(r.h.currency||'SEK').toUpperCase()?' '+escHtml(r.priceCcy):''}</td>` },
   change: { label:()=>pfPeriodLabel(), val:r=>r.rets?r.rets[pfPeriod]:null,
     cell:r=>{const c=r.rets?r.rets[pfPeriod]:null;const col=c==null?'var(--text3)':(c>=0?'var(--green)':'var(--red)');return `<td style="text-align:right;color:${col}">${c!=null?fmtSekPct(c):'–'}</td>`;} },
   gain:   { label:'Sedan köp', val:r=>r.gain,
@@ -529,7 +555,9 @@ async function pricePortfolio(history){
     const valSek = (price != null && h.qty != null && rate != null) ? price*h.qty*rate : null;
     // Utan GAV i kronor räknas köpet om med dagens valutakurs, och valutans del av vinsten syns inte.
     const costSek = h.gavSek != null && h.qty != null ? h.gavSek*h.qty : (h.gav != null && h.qty != null && gavRate != null) ? h.gav*h.qty*gavRate : null;
-    const gain = (price != null && h.gav) ? ((price - h.gav)/h.gav)*100 : null;
+    // Kursen kan gälla en annan notering än den Avanza räknar i (guld-ETC i pund i London, köpt i euro). Då räknas den om först.
+    const sameCcy = priceCcy === (h.currency||'SEK').toUpperCase(), gavPrice = price == null || sameCcy ? price : rate != null && gavRate ? price*rate/gavRate : null;
+    const gain = (gavPrice != null && h.gav) ? ((gavPrice - h.gav)/h.gav)*100 : null;
     const inf = info[h.ticker] || {};
     const rec = inf.rec || null;
     const content = holdingContent(h.name || h.ticker, priceCcy, instruments[h.isin] && instruments[h.isin].kind ? instruments[h.isin] : null, inf);

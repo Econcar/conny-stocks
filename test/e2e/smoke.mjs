@@ -838,11 +838,41 @@ try {
     assert(/^3–7 år/.test(r.chat.summary) && /Profil saknas, fyll i den i Min portfölj/.test(r.useMissing) && r.deepNone[0] && !r.deepNone[1] && /ingen investerarprofil/.test(r.deepNone[2]), 'utan profil igen: ' + JSON.stringify([r.chat, r.useMissing, r.deepNone]));
   });
 
+  await check('importen från Avanza: ändringarna syns före Spara, kända tickers behålls och vinsten räknas i rätt valuta', async () => {
+    const r = await inPage(async () => {
+      const real = { quotes: fetchQuotesChunked, info: fetchHoldingInfo, spark: fetchSparkData, series: fetchSparkSeries, chart: renderPortfolioChart, best: resolveBestTicker, list: portfolio, settings: userSettings, cash: portfolioCash, user: currentUser };
+      const out = {}, PRICE = { 'A.ST': [100, 'SEK'], 'RATTAD.L': [20000, 'GBp'], '0P1.ST': [250, 'SEK'], 'GAMMAL.ST': [10, 'SEK'] }, text = sel => document.querySelector(sel).textContent.replace(/\s+/g, ' ').trim(), el = id => document.getElementById(id);
+      const h = (name, ticker, isin, qty, currency = 'SEK') => ({ name, ticker, isin, qty, gav: 100, currency }), head = 'Namn;Kortnamn;Volym;Marknadsvärde;GAV (SEK);GAV;Valuta;Land;ISIN;Marknad;Typ';
+      const file = [head, 'Bolaget A;A;30;3000,50;90;90;SEK;SE;SE0000000017;XSTO;STOCK', 'Guld-ETC;GULD;4;10000;1000;100,00;EUR;DE;JE0000000019;XETR;CERTIFICATE', 'Fonden;Fonden;100,6406;25000;200;200;SEK;SE;SE0000000025;FUND;FUND', 'Fonden;Fonden;20;5000;200;200;SEK;SE;SE0000000025;FUND;FUND', 'Okänt papper;OKÄNT;5;100;20;20;SEK;SE;SE0000000033;XXXX;STOCK'].join('\r\n');
+      try {
+        currentUser = null; userSettings = {}; portfolioCash = 0; fetchHoldingInfo = async () => ({}); fetchSparkSeries = async () => ({}); renderPortfolioChart = async () => {}; fetchSparkData = async () => ({ 'GBPSEK=X': { price: 13.5 }, 'EURSEK=X': { price: 11.25 } });
+        let seen = null; fetchQuotesChunked = async t => { if(el('pf-save-btn')) seen = el('pf-save-btn').disabled; return Object.fromEntries(t.filter(x => PRICE[x]).map(x => [x, { price: PRICE[x][0], currency: PRICE[x][1], day: 0 }])); };
+        const asked = []; resolveBestTicker = async row => { asked.push(row.namn); return row.namn === 'Fonden' ? '0P1.ST' : ''; };
+        portfolio = [h('Bolaget A', 'A.ST', 'SE0000000017', 30), h('Guld-ETC', 'RATTAD.L', 'JE0000000019', 2, 'EUR'), h('Såld fond', 'GAMMAL.ST', 'SE0000000041', 7)]; savePortfolioLocal();
+        showSection('portfolio'); await renderPortfolio();
+        await ingestPortfolioCells(parseCellRows(file));
+        out.card = text('#pf-map'); out.locked = seen; out.tickers = pfParsed.map((_, i) => el('pf-tk-' + i).value).join(); out.asked = asked.join(); out.unlocked = !el('pf-save-btn').disabled; out.still = portfolio.length + ' ' + text('#pf-table-wrap tbody').includes('Såld fond');
+        pfVisibleCols = [...PF_DEFAULT_COLS, 'plkr']; await savePortfolio(); out.saved = text('#pf-map'); out.list = portfolio.map(x => x.ticker + ':' + x.qty).join(); out.rows = [...document.querySelectorAll('#pf-table-wrap tbody tr')].map(x => x.textContent.replace(/\s+/g, ' ').trim());
+        out.gold = pmHoldings().find(x => x.ticker === 'RATTAD.L'); await ingestPortfolioCells(parseCellRows(file)); out.again = text('#pf-map');
+        return out;
+      } finally {
+        fetchQuotesChunked = real.quotes; fetchHoldingInfo = real.info; fetchSparkData = real.spark; fetchSparkSeries = real.series; renderPortfolioChart = real.chart; resolveBestTicker = real.best; portfolio = real.list; savePortfolioLocal(); userSettings = real.settings; portfolioCash = real.cash; currentUser = real.user;
+        pfEnriched = []; pfParsed = []; pfVisibleCols = getPfCols(); el('pf-map').innerHTML = ''; localStorage.removeItem('user_settings');
+      }
+    });
+    assert(/^5 innehav inlästa, men inte sparade än/.test(r.card) && /visar sidan den förra importen\. ?Nytt: Fonden, Okänt papper ?Finns inte i filen och tas bort: Såld fond ?Ändrat antal: Guld-ETC 2 → 4 ?1 innehav har samma antal/.test(r.card), 'ändringarna: ' + r.card);
+    assert(r.tickers === 'A.ST,RATTAD.L,0P1.ST,0P1.ST,OKÄNT' && r.asked === 'Fonden,Fonden,Okänt papper' && r.locked === true && r.unlocked && /Hittar ingen kurs för Okänt papper\./.test(r.card) && r.still === '3 true', 'tickers: ' + JSON.stringify(r));
+    assert(/^✓ 4 innehav sparade\.$/.test(r.saved) && r.list === 'A.ST:30,RATTAD.L:4,0P1.ST:120.6406,OKÄNT:5', 'sparat: ' + r.saved + ' ' + r.list);
+    // Guldet: 200 pund × 13,50 = 2 700 kr = 240 euro, köpt för 100 euro (+140 %) eller 1 000 kr (+170 %, eurons uppgång inräknad).
+    assert(r.gold.return_vs_gav_pct === 140 && r.gold.return_vs_gav_sek_pct === 170 && r.rows.some(x => /^Guld-ETC.*200,00 GBP.*\+140,0%.*\+6 800 kr/.test(x)), 'vinsten i rätt valuta: ' + JSON.stringify([r.gold, r.rows]));
+    assert(/Antalen är desamma som förut/.test(r.again) && !/Nytt:|tas bort/.test(r.again), 'samma fil igen: ' + r.again);
+  });
+
   await check('genomlysningens siffror: risken, marknadsdatan och orderlistan räknas av appen', async () => {
     // Påhittad portfölj, påhittade kurser och låtsad modell. Inget riktigt AI-anrop görs.
     const r = await inPage(async () => {
       const real = { quotes: fetchQuotesChunked, info: fetchHoldingInfo, spark: fetchSparkData, series: fetchSparkSeries, chart: renderPortfolioChart, list: portfolio, settings: userSettings, cash: portfolioCash, user: currentUser, analyses: aiAnalyses, funds: aiFunds, yahoo: fetchYahoo,
-        cio: latestCioDirective, claude: callClaudeStream, key: getApiKey, pick: aiPick, save: saveAnalysis, dec: recordDecisions, usage: recordAiUsage, period: maybeStartNewPeriod, fx: getFxRates, gather: cioGatherMarketData, confirm: window.confirm, annual: fetchAnnualFundamentals, perf: buildPerfContext, insider: deepInsider, mega: deepMegatrends, news: deepNews, meta: currentStockMeta };
+        cio: latestCioDirective, claude: callClaudeStream, key: getApiKey, pick: aiPick, save: saveAnalysis, dec: recordDecisions, usage: recordAiUsage, period: maybeStartNewPeriod, fx: getFxRates, gather: cioGatherMarketData, confirm: window.confirm, annual: fetchAnnualFundamentals, perf: buildPerfContext, insider: deepInsider, mega: deepMegatrends, news: deepNews, meta: currentStockMeta, best: resolveBestTicker };
       const out = {}, saved = [], logged = []; let req = null, answer = '', noHistory = false;
       const text = sel => document.querySelector(sel).textContent.replace(/\s+/g, ' ').trim(), user = () => req.messages[0].content.split('<underlag>')[0], data = () => JSON.parse(req.messages[0].content.split('<underlag>')[1].split('</underlag>')[0]);
       // 520 vardagar. Världsindex svänger. A följer det men faller dessutom 20 % ett tag, B följer det dubbelt.
@@ -863,11 +893,12 @@ try {
         callClaudeStream = async b => { req = b; return { text: answer, usage: { input_tokens: 1, output_tokens: 1 }, stop_reason: 'end_turn' }; };
 
         // Importen: båda GAV-kolumnerna läses, och kronkolumnen blandas inte ihop med den i aktiens valuta.
+        resolveBestTicker = async row => row.namn === 'Fonden' ? '0P1.ST' : '';
         const head = 'Namn;Kortnamn;Volym;Marknadsvärde;GAV (SEK);GAV;Valuta;ISIN;Marknad';
-        ingestPortfolioCells(parseCellRows([head, 'A;A;300;;90;90;SEK;;XSTO', 'B;B;20;;260;40;USD;;XNAS', 'B;B;20;;500;40;USD;;XNAS', 'Fonden;;100;;200;200;SEK;;', 'C;C;20;;90;90;SEK;;XSTO'].join('\n')));
-        out.parsed = pfParsed.map(x => x.gav + '/' + x.gavSek).join(); ingestPortfolioCells(parseCellRows('Namn;Kortnamn;Volym;GAV (SEK);Valuta;Marknad\nB;B;20;260;USD;XNAS')); out.onlySek = pfParsed.map(x => x.gav + '/' + x.gavSek).join();
-        ingestPortfolioCells(parseCellRows([head, 'A;A;300;;90;90;SEK;;XSTO', 'B;B;20;;260;40;USD;;XNAS', 'B;B;20;;500;40;USD;;XNAS', 'Fonden;;100;;200;200;SEK;;', 'C;C;20;;90;90;SEK;;XSTO'].join('\n')));
-        showSection('portfolio'); document.getElementById('pf-tk-3').value = '0P1.ST'; await savePortfolio(); out.meta = JSON.stringify(portfolioMeta().gav_sek);
+        await ingestPortfolioCells(parseCellRows([head, 'A;A;300;;90;90;SEK;;XSTO', 'B;B;20;;260;40;USD;;XNAS', 'B;B;20;;500;40;USD;;XNAS', 'Fonden;;100;;200;200;SEK;;', 'C;C;20;;90;90;SEK;;XSTO'].join('\n')));
+        out.parsed = pfParsed.map(x => x.gav + '/' + x.gavSek).join(); await ingestPortfolioCells(parseCellRows('Namn;Kortnamn;Volym;GAV (SEK);Valuta;Marknad\nB;B;20;260;USD;XNAS')); out.onlySek = pfParsed.map(x => x.gav + '/' + x.gavSek).join();
+        await ingestPortfolioCells(parseCellRows([head, 'A;A;300;;90;90;SEK;;XSTO', 'B;B;20;;260;40;USD;;XNAS', 'B;B;20;;500;40;USD;;XNAS', 'Fonden;;100;;200;200;SEK;;', 'C;C;20;;90;90;SEK;;XSTO'].join('\n')));
+        showSection('portfolio'); await savePortfolio(); out.meta = JSON.stringify(portfolioMeta().gav_sek);
         // A 30 000, B 40 × 50 dollar = 20 000, fonden 25 000, C 2 000 och kassa 10 000 = 87 000 kr.
         setSetting('profile', readProfile({ to: '5', stocks: '60', rates: '40', band: '10', min_companies: '4', min_trade_sek: '4000', monthly_sek: '3000' }).profile);
         await renderPortfolioRisk(); out.card = text('#pf-risk');
@@ -904,7 +935,7 @@ try {
       } finally {
         fetchQuotesChunked = real.quotes; fetchHoldingInfo = real.info; fetchSparkData = real.spark; fetchSparkSeries = real.series; renderPortfolioChart = real.chart; portfolio = real.list; savePortfolioLocal(); pfEnriched = []; pfHistory = {}; userSettings = real.settings; portfolioCash = real.cash; currentUser = real.user;
         aiAnalyses = real.analyses; aiFunds = real.funds; fetchYahoo = real.yahoo; latestCioDirective = real.cio; callClaudeStream = real.claude; getApiKey = real.key; aiPick = real.pick; saveAnalysis = real.save; recordDecisions = real.dec; recordAiUsage = real.usage; maybeStartNewPeriod = real.period; getFxRates = real.fx;
-        cioGatherMarketData = real.gather; window.confirm = real.confirm; fetchAnnualFundamentals = real.annual; buildPerfContext = real.perf; deepInsider = real.insider; deepMegatrends = real.mega; deepNews = real.news; currentStockMeta = real.meta; riskMarket = null; marketBlockCache = null; reviewCache = {}; localStorage.removeItem('user_settings');
+        cioGatherMarketData = real.gather; window.confirm = real.confirm; fetchAnnualFundamentals = real.annual; buildPerfContext = real.perf; deepInsider = real.insider; deepMegatrends = real.mega; deepNews = real.news; currentStockMeta = real.meta; resolveBestTicker = real.best; document.getElementById('pf-map').innerHTML = ''; riskMarket = null; marketBlockCache = null; reviewCache = {}; localStorage.removeItem('user_settings');
       }
     });
     assert(r.parsed === '90/90,40/260,40/500,200/200,90/90' && r.onlySek === 'null/260' && r.meta === '{"A.ST":90,"B":380,"0P1.ST":200,"C.ST":90}', 'importen av GAV: ' + [r.parsed, r.onlySek, r.meta].join(' / '));
