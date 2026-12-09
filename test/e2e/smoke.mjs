@@ -910,6 +910,8 @@ try {
 
         // Köp för mer än det finns pengar till, och bara en del av innehaven nämnda.
         answer = reply([{ ticker: 'C.ST', action: 'ÖKA', target_pct: 60 }, { ticker: 'A.ST', action: 'BEHÅLL' }]); await runPortfolioReview('portfolio'); out.over = saved[0].answer.replace(/\s/g, ' '); out.keep = logged.splice(0).map(x => x.action).join();
+        // En räntefond som inte är vald än: räknas till räntorna, utan courtage.
+        answer = reply([{ ticker: null, name: 'Kort svensk räntefond', action: 'KÖP', target_pct: 10 }]); await runPortfolioReview('portfolio'); out.rate = saved[0].answer.replace(/\s/g, ' '); logged.splice(0);
         // Utan målvikter: ingen lista, och det sägs. Utan historik: modellen ska inte uppskatta risken själv.
         answer = reply(null); noHistory = true; riskMarket = null; pfHistory = {}; await runPortfolioReview('portfolio'); out.none = [/Orderlista/.test(saved[0].answer), text('#pf-review-out'), data().portfolio_risk, user()]; await renderPortfolioRisk(); out.noCard = text('#pf-risk'); noHistory = false;
 
@@ -956,6 +958,8 @@ try {
     assert(/\*\*Fördelningen efteråt:\*\* Aktier 65 % \(mål 50–70 %\) · Räntor och kassa 35 % \(mål 30–50 %\) · Guld 0 % \(mål 0–10 %\)\./.test(t) && /\*\*Risken efteråt:\*\* .*\(nu −\d+ %\)/.test(t) && !/över målet|under målet/.test(t), 'efteråt: ' + t.slice(0, 2600));
     assert(r.logged === 'A.ST MINSKA,b SÄLJ,C.ST SÄLJ,NY.ST KÖP, KÖP,SPY KÖP,HITTEPÅ KÖP'.replace(', KÖP', ',null KÖP') && /Orderlista.*Sälj 120 av 300.*1\. Åtgärder/.test(r.shown) && r.needs === 'Sök.', 'logg, vy och behov: ' + [r.logged, r.needs, r.shown.slice(0, 300)].join(' / '));
     assert(/Köpen kostar [\d ]+ kr mer än det finns pengar till/.test(r.over) && /Aktier blir \d+ %, över målet 50–70 % i din profil/.test(r.over) && /Du äger 3 bolag direkt efter affärerna, färre än dina 4/.test(r.over) && r.keep === 'ÖKA', 'kontrollerna: ' + r.keep + r.over.slice(0, 2400));
+    // 87 000 kr och 3 000 i sparande: 9 000 till räntefonden. Aktierna 77 000 är 86 % efteråt, räntor och kassa 13 000 är 14 %.
+    assert(/\| Kort svensk räntefond \| \*\*KÖP\*\* \| 0 → 10 % \| Välj fond \| 9 000 kr \| 0 kr \|/.test(r.rate) && /\*\*Fördelningen efteråt:\*\* Aktier 86 % \(mål 50–70 %\) · Räntor och kassa 14 % \(mål 30–50 %\)/.test(r.rate), 'räntefonden: ' + r.rate.slice(0, 2400));
     assert(!r.none[0] && /Orderlistan gick inte att räkna/.test(r.none[1]) && r.none[2] === null && /i stället för att uppskatta ett värdetapp/.test(r.none[3]) && /Risken gick inte att räkna/.test(r.noCard), 'utan målvikter och historik: ' + JSON.stringify([r.none.slice(0, 3), r.noCard]));
     assert(/\| \*\*MINSKA\*\* \| 34 → 21 % \| Sälj 4 av 10,50 \| 400 kr/.test(r.fund[0]) && !/sparande|i din profil|Fördelningen/.test(r.fund[0]) && !r.fund[1] && r.fund[2], 'AI-fonden: ' + JSON.stringify(r.fund));
     assert(r.dates[0] === '07-03=2 07-06=3 07-07=4 07-08=4' && r.dates[1] === '07-02=1 07-06=2 07-07=3 07-08=4', 'valutakursens datum: ' + r.dates.join(' / '));

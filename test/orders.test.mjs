@@ -40,6 +40,10 @@ test('köp av något nytt, och köp där bolaget väljs i screenern', () => {
   assert.deepEqual([row(p, 'NY.ST').shares, row(p, 'NY.ST').amount, row(p, 'NY.ST').now_pct], [15, 4995, 0]);
   const later = p.rows.find(r => r.later); assert.deepEqual([later.name, later.amount, later.shares, later.courtage, later.side], ['Hälsovård via screenern', 4000, null, null, 'buy']);
   assert.deepEqual([row(p, 'HITTEPÅ').skipped, row(p, 'USETF').skipped, row(p, 'SÅLD')], ['price', 'blocked', undefined]);
+  // Utan ticker men med fond i namnet: en fond, som köps utan courtage. Ett bolag kostar courtage även innan det är valt.
+  const q = plan([d(null, 'KÖP', 8, { name: 'Kort svensk räntefond (statspapper)' }), d(null, 'KÖP', 4, { name: 'Europeisk hälsovård via screenern' })]);
+  const fund = q.rows.find(r => /ränte/.test(r.name)), stock = q.rows.find(r => /hälso/.test(r.name));
+  assert.deepEqual([fund.fund, fund.fee, fund.amount, stock.fund, stock.fee > 0], [true, 0, 8000, false, true]);
 });
 
 test('det som inte går att räkna blir ingen order, och skälet följer med', () => {

@@ -9,7 +9,8 @@ const ORDER_FEES = typeof module !== 'undefined' && module.exports ? require('./
 // holdings  = [{ ticker, name, fund, currency, rate, shares, price_sek, value_sek }]. fund = vanlig fond: handlas för ett
 //             belopp och utan courtage. rate = kronor per enhet av handelsvalutan. value_sek null = kursen saknas.
 // decisions = modellens poster [{ ticker, name, action, target_pct, note }]. target_pct är målvikten i procent av portföljen
-//             efter affärerna, kassan och sparandet inräknade. Utan ticker är det ett köp där bolaget ska väljas i screenern.
+//             efter affärerna, kassan och sparandet inräknade. Utan ticker är det ett köp där bolaget ska väljas i screenern,
+//             eller en fond när namnet säger det (ORDER_FUND_NAME). Fonder köps utan courtage.
 // fresh     = { TICKER: ett innehav med shares 0 } för köp av något som inte ägs. blocked = går inte att köpa.
 // savings   = månadens sparande, som kommer utöver kassan.
 // → { rows, cash: { before, savings, sold, bought, fees, after }, total_after }, sälj först, sedan köp och sist det som behålls.
@@ -17,6 +18,8 @@ const ORDER_FEES = typeof module !== 'undefined' && module.exports ? require('./
 //   later   = bolaget är inte valt än
 //   skipped = varför det inte blev någon order: 'unnamed' (modellen nämnde inte innehavet), 'small' (under minsta affären, amount =
 //             vad den hade blivit), 'direction' (målvikten går åt fel håll), 'target' (målvikt saknas), 'price' (kursen saknas) eller 'blocked'
+const ORDER_FUND_NAME = /fond|\betf\b|ucits/i;
+
 function orderPlan(holdings, decisions, { cash = 0, savings = 0, minTrade = 0, fresh = {} } = {}) {
   const id = t => String(t || '').trim().toUpperCase(), total = holdings.reduce((s, h) => s + (h.value_sek || 0), 0) + cash;
   const named = new Map(); for (const d of decisions) if (id(d.ticker) && !named.has(id(d.ticker))) named.set(id(d.ticker), d);
@@ -45,7 +48,7 @@ function orderPlan(holdings, decisions, { cash = 0, savings = 0, minTrade = 0, f
   const own = new Set(holdings.map(h => id(h.ticker)));
   const rows = [...holdings.map(h => row(h, named.get(id(h.ticker)))),
     ...[...named].filter(([t]) => !own.has(t)).map(([t, d]) => row(fresh[t] || { ticker: t, name: d.name || t }, d)).filter(r => /KÖP|ÖKA/.test(r.action)),
-    ...decisions.filter(d => !id(d.ticker) && d.name && /KÖP|ÖKA/.test(d.action)).map(d => row({ ticker: null, name: d.name }, d, true))];
+    ...decisions.filter(d => !id(d.ticker) && d.name && /KÖP|ÖKA/.test(d.action)).map(d => row({ ticker: null, name: d.name, fund: ORDER_FUND_NAME.test(d.name) }, d, true))];
   const sum = (side, key) => rows.reduce((s, r) => s + (!side || r.side === side ? r[key] : 0), 0), fees = sum(null, 'fee');
   const money = { before: cash, savings, sold: sum('sell', 'amount'), bought: sum('buy', 'amount'), fees }, totalAfter = total + savings - fees;
   const order = r => r.side === 'sell' ? 0 : r.side === 'buy' ? 1 : 2;
@@ -54,5 +57,5 @@ function orderPlan(holdings, decisions, { cash = 0, savings = 0, minTrade = 0, f
 }
 
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { orderPlan };
+  module.exports = { orderPlan, ORDER_FUND_NAME };
 }
