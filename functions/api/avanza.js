@@ -1,5 +1,6 @@
 // Proxy mot Avanzas inofficiella API (Cloudflare Pages Function) – för svenska
-// fonder som Yahoo saknar. Tillåter bara sök, fonddetaljer och fondgraf.
+// fonder som Yahoo saknar. Tillåter bara sök, fonddetaljer, fondgraf, fondlistan (fondkandidaterna, js/funds.js) och
+// certifikatens detaljer (guldcertifikaten).
 export async function onRequest(context) {
   const { request } = context;
   const path = new URL(request.url).searchParams.get('path');
@@ -11,7 +12,9 @@ export async function onRequest(context) {
   const allowed =
     /^\/_api\/search\/filtered-search$/.test(path) ||
     /^\/_api\/fund-guide\/guide\/\d+$/.test(path) ||
-    /^\/_api\/fund-guide\/chart\/\d+\/[a-z_]+$/.test(path);
+    /^\/_api\/fund-guide\/chart\/\d+\/[a-z_]+$/.test(path) ||
+    /^\/_api\/fund-guide\/list$/.test(path) ||
+    /^\/_api\/market-guide\/certificate\/\d+$/.test(path);
   if (!allowed) {
     return json({ error: 'Otillaten path' }, 400);
   }

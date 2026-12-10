@@ -149,7 +149,7 @@ async function fillGuideCosts(guide){
   const out = guide.querySelector('.ai-guide-cost');
   if(!out || !cloudEnabled || !sb || !currentUser) return;
   try {
-    const steps = ['app-cio', 'app-portfolio', 'app-screener', 'app-deep'].map(aiAnalysis);
+    const steps = ['app-cio', 'app-portfolio', 'app-screener', 'app-deep', 'app-final'].map(aiAnalysis);
     const { choices } = await aiChoicesLoad();
     const costs = await Promise.all(steps.map(async a => {
       const { data } = await sb.from('ai_usage').select('created_at,context,model,input_tokens,output_tokens,cache_read_tokens,cache_create_tokens,web_searches,cost_usd')

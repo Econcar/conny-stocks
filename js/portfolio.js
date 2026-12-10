@@ -608,10 +608,12 @@ async function renderPortfolio(){
     <div id="pf-risk" class="pf-card"></div>
     <div style="margin-bottom:12px;display:flex;gap:8px;flex-wrap:wrap">
       <button class="action-btn" id="pf-review-btn" onclick="runPortfolioReview('portfolio')" title="Portfolio Manager: stresstestar innehaven mot CIO-analysen och riskbarometern">✦ Kör Portföljgenomlysning</button>
+      <button class="ghost-btn" id="pf-final-btn" onclick="runFinalStep()" title="Slutsteget: väger ihop genomlysningens åtgärder och djupanalyserna till en orderlista inom din profil">✦ Väg ihop köp och sälj</button>
     </div>
     <div class="cio-pick"></div>
     <div style="margin:-6px 0 12px">${aiGuideHtml('pm')}</div>
     <div id="pf-review-out" class="memo-box"></div>
+    <div id="pf-final-out" class="memo-box"></div>
     <div class="card" style="margin-bottom:14px">
       <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px;margin-bottom:8px">
         <div class="card-title" style="margin:0">Portföljens utveckling <span id="pf-chart-change" style="font-weight:400;font-size:12px"></span></div>
@@ -824,7 +826,8 @@ async function renderPortfolioAnalyses(){
 // riskbarometern – och ställer dem mot innehaven (vikt, sektor, valuta, utveckling).
 // Modell + tankenivå väljs på AI-kostnader → Modeller per analys (aiPick('app-portfolio')).
 const PM_TITLE_PORTFOLIO = 'Portföljgenomlysning · Min portfölj';
-const PF_ANALYSIS_TITLES = ['Portföljanalys', PM_TITLE_PORTFOLIO]; // visas även i portföljvyn
+const PM_TITLE_FINAL = 'Slutsteg · Min portfölj'; // js/final-step.js
+const PF_ANALYSIS_TITLES = ['Portföljanalys', PM_TITLE_PORTFOLIO, PM_TITLE_FINAL]; // visas även i portföljvyn
 // client = clientFrame (shared/profile.js).
 const pmSystemPrompt = client => `Du är Lead Portfolio Manager för en svensk privatperson. Din uppgift är att få portföljen
 att växa över klientens horisont, inom den risk som investerarprofilen anger. Du är helt
@@ -1150,7 +1153,7 @@ function pmUserMessage(ctx) {
 Om underlaget:
 - Alla belopp är i SEK, redan omräknade av plattformen. weight_pct är andel av portföljens totala värde inklusive kassa.
 - asset_class_weights_pct, sector_weights_pct och currency_exposure_pct är också procent av allt, med fondernas innehåll inräknat: en global indexfond är aktier i flera sektorer och mest dollar. Tillgångsslagen heter som råden i cio_directive.allocation. Ställ dem mot varandra i avsnitt 2. Försvar och Halvledare syns bara för direktägda bolag, eftersom fonderna redovisar dem under Industri och Teknik. Valutan "okänd" är börshandlade fonder, vars länder plattformen inte har.
-- Korta räntor är korta räntefonder och likviditetsfonder. Räkna dem som likviditet tillsammans med kassan när du bedömer målnivån för kassan.
+- Korta räntor är korta räntefonder och likviditetsfonder. Räkna dem som likviditet tillsammans med kassan när du bedömer målnivån för kassan.${ctx.fund_candidates ? '\n' + FUND_NOTE : ''}
 - largest_companies är de bolag portföljen äger mest av, direkt och via fondernas största innehav. Använd det i avsnitt 3. direct_companies är hur många bolag som ägs direkt.${targets ? `
 - allocation_targets har plattformen räknat ut ur klientens profil: var varje del ligger (now_pct), normalläget (normal_pct) och var den ska ligga (target_pct), vilket är ${targets[0].cio_advice ? 'normalläget flyttat åt det håll CIO-direktivet råder (cio_advice)' : 'hela spannet som profilen tillåter'}. Sätt inga egna mål utanför target_pct. Målnivån för kassan ska rymmas i Räntor och kassa. move_sek är det minsta som behöver köpas (+) eller säljas (−) för att komma inom målet, och 0 betyder att fördelningen inte kräver någon affär.
 - too_small_to_trade = innehavet är värt mindre än klientens minsta affär. Räkna upp dem du inte vill öka på en enda rad i avsnitt 1.` : ctx.portfolio.mandate ? '' : `
@@ -1202,7 +1205,7 @@ async function runPortfolioReview(kind, fundId) {
   await maybeStartNewPeriod();
 
   status('Samlar underlag: innehav, fem års kurser och marknadsdata…');
-  let ctx, holdings, risk, hist, pricedAt;
+  let ctx, holdings, risk, hist, pricedAt, funds;
   const profile = fund ? null : investorProfile(), cash = fund ? fund.cashSek || 0 : portfolioCash;
   try {
     if(!fund && Date.now() - pfPricedAt > 15 * 60 * 1000) await pricePortfolio(true); // orderlistan ska räknas på färska kurser
@@ -1210,11 +1213,12 @@ async function runPortfolioReview(kind, fundId) {
     pricedAt = fund ? Date.now() : pfPricedAt;
     hist = fund ? await fetchSparkSeries(holdings.map(h => h.ticker), '5y') : pfHistory;
     const portfolio = fund ? pmFundStructure(fund, holdings) : pmPortfolioStructure();
-    const [market, r] = await Promise.all([marketBlock(), pmRisk(portfolio, holdings, cash, hist)]), targets = fund ? null : pmTargets(portfolio, cio);
-    risk = r.risk;
+    // Fondkandidaterna bara till Min portfölj, och inte när profilen säger att råden inte får gälla fonder.
+    const [market, r, fc] = await Promise.all([marketBlock(), pmRisk(portfolio, holdings, cash, hist), fund || (profile && profile.funds === false) ? null : loadFundCandidates()]), targets = fund ? null : pmTargets(portfolio, cio);
+    risk = r.risk; funds = fc ? fc.list : [];
     ctx = { as_of: new Date().toISOString().slice(0, 10), ...(targets ? { allocation_targets: targets } : {}), ...(profile && profile.monthly_sek ? { monthly_savings_pct: pmR(profile.monthly_sek / portfolio.total_value_sek * 100) } : {}),
             portfolio: { ...portfolio, holdings: portfolio.holdings.map(({ shares, price_sek, ...h }) => h) }, // antalen räknar appen på
-            portfolio_risk: r.brief, cio_directive: cio, market, screener_capabilities: screenerCapabilities() };
+            portfolio_risk: r.brief, cio_directive: cio, market, ...(fc ? { fund_candidates: fundBrief(fc) } : {}), screener_capabilities: screenerCapabilities() };
   } catch(e) {
     const out = getOut();
     if(live() && out) out.innerHTML = `<div class="error-msg" style="margin:0">Kunde inte samla underlaget: ${escHtml(e.message)}</div>`;
@@ -1234,7 +1238,7 @@ async function runPortfolioReview(kind, fundId) {
   const ts = Date.now();
   // Målvikterna blir en orderlista. Den ligger först i texten och sparas med den.
   const decs = parseTagJson(result.text, 'decisions');
-  const orders = Array.isArray(decs) ? await Promise.race([reviewOrders(decs, { holdings, cash, profile, cio, risk, hist, pricedAt }), new Promise(r => setTimeout(r, 20000))]).catch(e => { console.warn('orderlistan:', e.message); }) : null;
+  const orders = Array.isArray(decs) ? await Promise.race([reviewOrders(decs, { holdings, cash, profile, cio, risk, hist, pricedAt, funds }), new Promise(r => setTimeout(r, 20000))]).catch(e => { console.warn('orderlistan:', e.message); }) : null;
   const text = orders ? `${orders}\n\n${result.text}` : result.text;
   const basis = [cio ? `${cio.source} (${cio.date})` : 'ingen CIO-analys', fund ? null : profileBasis(),
     kind === 'fund' ? null : ctx.portfolio.imported_at ? 'innehav importerade ' + ctx.portfolio.imported_at : 'innehav med okänt importdatum'].filter(Boolean).join(', ');

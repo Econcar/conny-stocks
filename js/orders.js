@@ -17,18 +17,21 @@ async function freshHoldings(tickers) {
 }
 
 // decisions = modellens poster, holdings ur pmHoldings eller pmFundHoldings. profile = null för AI-fonder och modellportföljer.
+// funds = fondkandidaterna (js/funds.js), vetted = slutstegets prövning av nya bolag (orderPlan i shared/orders.js).
 // → orderlistan som Markdown. Den sparas med genomlysningen, eftersom kurserna är andra i morgon.
-async function reviewOrders(decisions, { holdings, cash, profile, cio, risk, hist, pricedAt }) {
-  const list = decisions.filter(d => d && typeof d === 'object').map(d => ({ ...d, action: normAction(d.action), target_pct: d.target_pct == null ? null : parseFloat(String(d.target_pct).replace(',', '.')) })).filter(d => d.action), minTrade = (profile && profile.min_trade_sek) || 0, savings = (profile && profile.monthly_sek) || 0;
+async function reviewOrders(decisions, { holdings, cash, profile, cio, risk, hist, pricedAt, funds = [], vetted = null }) {
+  const list = orderDecisions(decisions.filter(d => d && typeof d === 'object').map(d => ({ ...d, action: normAction(d.action), target_pct: d.target_pct == null ? null : parseFloat(String(d.target_pct).replace(',', '.')) })).filter(d => d.action), funds), minTrade = (profile && profile.min_trade_sek) || 0, savings = (profile && profile.monthly_sek) || 0;
   const own = new Set(holdings.map(h => h.ticker.toUpperCase())), news = [...new Set(list.filter(d => d.ticker && /KÖP|ÖKA/.test(d.action)).map(d => String(d.ticker).trim().toUpperCase()).filter(t => !own.has(t)))];
   const fresh = await freshHoldings(news);
-  const plan = orderPlan(holdings.map(h => ({ ...h, fund: !!h.content && h.content.kind === 'fond', price_sek: h.shares ? h.value_sek / h.shares : null })), list, { cash, savings, minTrade, fresh });
+  // Ett guldcertifikat bland kandidaterna är guld, vad Yahoo än kallar det.
+  for(const [t, h] of Object.entries(fresh)) { const f = matchFund(t, funds); if(f) fresh[t] = { ...h, name: f.name, content: { ...h.content, kind: 'certifikat', label: f.category || h.content.label, classes: { [f.asset_class]: 1 }, sectors: {}, companies: [] } }; }
+  const plan = orderPlan(holdings.map(h => ({ ...h, fund: !!h.content && h.content.kind === 'fond', price_sek: h.shares ? h.value_sek / h.shares : null })), list, { cash, savings, minTrade, fresh, funds, vetted });
 
-  // Portföljen efter affärerna. Köp som väljs senare är aktier, eller en fond när namnet säger det. En räntefond räknas
-  // till räntorna och svänger inte med världsindex.
+  // Portföljen efter affärerna. En fond bland kandidaterna räknas till sitt tillgångsslag. Övriga köp som väljs senare är
+  // aktier, eller en fond när namnet säger det. En räntefond räknas till räntorna och svänger inte med världsindex.
   const by = new Map([...holdings, ...Object.values(fresh)].map(h => [h.ticker, h]));
-  const laterContent = r => ({ kind: r.fund ? 'fond' : 'aktie', label: '', sectors: {}, currencies: {}, companies: [],
-    classes: r.fund && /ränt|obligation|penningmarknad|statspapper|likvid|money market|\bbond/i.test(r.name) ? { [rateClass(r.name)]: 1 } : { Aktier: 1 } });
+  const laterContent = r => ({ kind: r.fund ? 'fond' : 'aktie', label: '', sectors: {}, currencies: r.known ? { SEK: 1 } : {}, companies: [],
+    classes: r.known ? { [r.asset_class]: 1 } : r.fund && /ränt|obligation|penningmarknad|statspapper|likvid|money market|\bbond/i.test(r.name) ? { [rateClass(r.name)]: 1 } : { Aktier: 1 } });
   const after = plan.rows.filter(r => r.value_after > 0).map(r => ({ ...(r.later ? { ticker: r.name, name: r.name, currency: 'SEK', content: laterContent(r) } : by.get(r.ticker)), value_sek: r.value_after }));
   const left = Math.max(0, plan.cash.after), content = holdingsContent(after, left), targets = profileTargets(profile, content, cio && cio.allocation);
   const riskAfter = risk && plan.rows.some(r => r.side) ? await holdingsRisk(after, left, hist).catch(() => null) : null;
@@ -40,9 +43,10 @@ async function reviewOrders(decisions, { holdings, cash, profile, cio, risk, his
 const orderNum = v => fmtSekNum(v, v > 0 && v < 10 ? 1 : 0), orderPct = v => orderNum(v) + '\u00a0%', orderKr = v => fmtSekNum(v, 0).replace(/^-/, '−') + '\u00a0kr';
 function orderText({ plan, minTrade, targets, profile, companies, over, risk, riskAfter, pricedAt }) {
   const cell = s => String(s || '').replace(/\s+/g, ' ').replace(/\|/g, '/').trim(), n = v => fmtSekNum(v, Number.isInteger(v) ? 0 : 2);
-  const order = r => r.later ? r.fund ? 'Välj fond' : 'Välj bolag i screenern' : r.fund ? r.side === 'buy' ? 'Köp andelar' : r.all ? 'Sälj alla andelar' : 'Sälj andelar' : r.side === 'buy' ? `Köp ${n(r.shares)} st` : r.all ? `Sälj alla ${n(r.shares)}` : `Sälj ${n(r.shares)} av ${n(r.held)}`;
+  const order = r => r.later ? r.known ? 'Köp andelar' : r.fund ? 'Välj fond' : 'Välj bolag i screenern' : r.fund ? r.side === 'buy' ? 'Köp andelar' : r.all ? 'Sälj alla andelar' : 'Sälj andelar' : r.side === 'buy' ? `Köp ${n(r.shares)} st` : r.all ? `Sälj alla ${n(r.shares)}` : `Sälj ${n(r.shares)} av ${n(r.held)}`;
   const why = { small: r => minTrade && r.amount < minTrade ? `Struken: ${orderKr(r.amount)} är under din minsta affär` : 'Struken: räcker inte till en aktie', direction: () => 'Struken: målvikten går åt fel håll', target: () => 'Struken: målvikt saknas',
-    price: () => 'Struken: kursen gick inte att hämta', blocked: () => 'Struken: amerikansk ETF, får inte säljas i EU', unnamed: () => '–' };
+    price: () => 'Struken: kursen gick inte att hämta', blocked: () => 'Struken: amerikansk ETF, får inte säljas i EU', unnamed: () => '–',
+    unvetted: () => 'Struken: ingen djupanalys med Köp', entry: () => 'Struken: kursen är över djupanalysens ingångsnivå', fund: () => 'Struken: inte en av fondkandidaterna' };
   const rows = plan.rows.map(r => `| ${cell(r.name)}${r.ticker && r.ticker !== r.name ? ` (${r.ticker})` : ''} | ${r.side ? `**${r.action}**` : r.action} | ${r.side ? `${orderNum(r.now_pct)}\u00a0→\u00a0${orderPct(r.after_pct)}` : orderPct(r.now_pct)} | ${
     r.side ? order(r) : r.skipped ? why[r.skipped](r) : '–'} | ${r.side ? orderKr(r.amount) : '–'} | ${r.side ? orderKr(r.fee) + (r.courtage ? ` (${r.courtage})` : '') : '–'} | ${r.skipped === 'unnamed' ? '_AI:n nämnde inte innehavet_' : cell(r.note)} |`);
   const m = plan.cash, trades = plan.rows.filter(r => r.side), sell = trades.filter(r => r.side === 'sell'), buy = trades.filter(r => r.side === 'buy');

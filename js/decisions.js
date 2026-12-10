@@ -8,7 +8,7 @@
 // (recordDecisions) med kurs och jämförelseindex vid beslutet. Uppföljningen räknas fram
 // när vyn öppnas, ur Yahoos kurshistorik och i kronor (shared/track.js) – inget serverjobb behövs. Sparas lokalt och,
 // inloggad, i Supabase-tabellen ai_decisions (supabase-ai-decisions.sql).
-const DECISION_SOURCES = { triage: 'AI-triage', portfolio_review: 'Portföljgenomlysning', deep_analysis: 'Djupanalys' };
+const DECISION_SOURCES = { triage: 'AI-triage', portfolio_review: 'Portföljgenomlysning', deep_analysis: 'Djupanalys', rebalance: 'Slutsteget' };
 // Åtgärd → riktning: +1 = AI:n tror på aktien, -1 = tror inte, 0 = neutral (räknas inte som träff/miss).
 const DECISION_DIRECTION = { 'KÖP': 1, 'ÖKA': 1, 'KANDIDAT': 1, 'BEHÅLL': 0, 'AVVAKTA': 0, 'MINSKA': -1, 'SÄLJ': -1 };
 

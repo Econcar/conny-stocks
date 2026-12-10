@@ -9,6 +9,37 @@ Nyast först. Poster som ångrats stryks inte — de får en rad om vad som ersa
 
 ---
 
+### 2026-12-10 · Ett slutsteg väger ihop sälj och köp, och räntor och guld väljs bland riktiga papper
+
+**Slutsteget** (`js/final-step.js`, knappen ✦ Väg ihop köp och sälj i Min portfölj) körs efter djupanalyserna. Det får
+portföljen, den senaste genomlysningens åtgärder med målvikter, djupanalysernas senaste utlåtande per bolag från de
+senaste 45 dagarna och profilen. Det ger en orderlista som appen räknar på samma sätt som genomlysningens. Genomlysningen
+körs innan kandidaterna finns, så tidigare bestämde inget steg vad som skulle säljas för att köpa, eller hur stort
+varje köp skulle bli.
+- **Appen prövar köpen.** Ett nytt bolag stryks om djupanalysen inte sa Köp, eller om kursen är över ingångsnivån
+  (`deepCandidates`). Ett Avvakta räknas som Köp när kursen har nått nivån. Modellen ser samma prövning som
+  `can_buy_now`. Det är samma princip som triagen: modellens val kontrolleras mot det som faktiskt prövats.
+- **Bara Min portfölj, och bara med profil.** Steget handlar om storlek och pengar, och de gränserna finns bara i
+  profilen.
+- **Egen modellrad och egen källa i beslutsloggen** (`app-final`, `rebalance`), så att kostnaden och utfallet syns för
+  sig. Köp som appen strök loggas inte.
+
+**Fondkandidaterna** (`shared/funds.js`, `js/funds.js`) är de mest ägda räntefonderna i kronor ur Avanzas fondlista,
+fem per tillgångsslag, och Avanzas fysiska guldcertifikat som Yahoo har kurs på. Räntefonderna delas upp med samma
+regel som innehaven (`rateClass`), så att ett köp räknas till samma tillgångsslag före och efter affären. Genomlysningen
+och slutsteget får välja bland dem, och appen känner igen namnet: en fond köps för ett belopp utan courtage, ett
+guldcertifikat för hela antal. Tidigare skrev genomlysningen "Välj fond" eller ett påhittat fondnamn.
+- **Antal ägare hos Avanza** avgör urvalet, inte avkastning eller avgift. Det ger de fonder svenska sparare faktiskt
+  använder, och modellen väger avgift och risk själv.
+- **Guld finns inte som vanlig fond hos Avanza.** Fondlistans "Ädelmetaller" är gruvbolag. Guldcertifikaten handlas i
+  euro på Xetra, och Avanzas data saknar deras avgift. Modellen får veta det.
+- **Profilen styr:** säger den att råden bara får gälla aktierna skickas inga kandidater.
+
+**Kostnad:** fyra anrop mot Avanzas fondlista och upp till tjugo mot certifikaten, en gång per dygn. `/api/avanza`
+släpper därför igenom fondlistan och certifikatens detaljer. Slutsteget är ett AI-anrop till per ombalansering.
+
+---
+
 ### 2026-12-10 · Djupanalysen får sina jämförelser av appen, och uppföljningen räknas i kronor
 
 **Djupanalysen:** de historiska multiplarna räknas nu även när bolaget rapporterar i en annan valuta, med växelkursen

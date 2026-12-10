@@ -166,5 +166,5 @@ function ownedShare(content, ...names) {
 }
 
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { ASSET_CLASSES, sectorName, companyKey, avanzaInstrument, holdingContent, portfolioContent, ownedShare };
+  module.exports = { ASSET_CLASSES, sectorName, companyKey, avanzaInstrument, holdingContent, portfolioContent, ownedShare, rateClass };
 }

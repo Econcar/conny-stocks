@@ -83,3 +83,42 @@ test('AI-fondernas bråkdelar av aktier går att minska', () => {
   const r = orderPlan([own('DYR', 0.5, 20000)], [d('DYR', 'MINSKA', 60)], {}).rows[0];
   assert.deepEqual([r.side, r.shares, r.amount], ['sell', 0.2, 4000]);
 });
+
+// ── Paket H: fondkandidaterna och slutstegets prövning ──
+const { orderDecisions, deepCandidates } = createRequire(import.meta.url)('../shared/orders.js');
+const FUNDS = [{ asset_class: 'Korta räntor', name: 'AMF Räntefond Kort', ticker: null, kind: 'fond' }, { asset_class: 'Guld', name: 'Xetra-Gold ETC', ticker: '4GLD.DE', kind: 'börshandlad' }];
+
+test('ett köp av en fondkandidat blir en riktig fond, ett guldcertifikat får sin ticker', () => {
+  const p = plan([{ ticker: null, name: 'amf räntefond kort', action: 'KÖP', target_pct: 10 }, { ticker: null, name: 'Hälsovård via screenern', action: 'KÖP', target_pct: 5 }], { funds: FUNDS });
+  const f = p.rows.find(r => r.name === 'AMF Räntefond Kort'), s = p.rows.find(r => r.name === 'Hälsovård via screenern');
+  assert.deepEqual([f.side, f.later, f.known, f.fund, f.asset_class, f.fee, f.amount], ['buy', true, true, true, 'Korta räntor', 0, 10000]);
+  assert.deepEqual([s.side, s.known, s.skipped], ['buy', false, null]);                     // utan slutsteget får bolaget väljas senare
+  assert.equal(orderDecisions([{ ticker: null, name: 'Xetra-Gold ETC', action: 'KÖP' }], FUNDS)[0].ticker, '4GLD.DE');
+  assert.equal(orderDecisions([{ ticker: 'X.ST', name: 'Xetra-Gold ETC', action: 'KÖP' }], FUNDS)[0].ticker, 'X.ST');
+});
+
+test('slutsteget stryker nya bolag utan djupanalys med Köp och fonder utanför kandidaterna', () => {
+  const fresh = { 'NY.ST': own('NY.ST', 0, 100), 'DYR.ST': own('DYR.ST', 0, 100), 'OKÄND.ST': own('OKÄND.ST', 0, 100), '4GLD.DE': own('4GLD.DE', 0, 1000, { currency: 'EUR', rate: 11 }) };
+  const p = plan([d('NY.ST', 'KÖP', 5), d('DYR.ST', 'KÖP', 5), d('OKÄND.ST', 'KÖP', 5), d('4GLD.DE', 'KÖP', 5), d('A.ST', 'ÖKA', 35),
+    { ticker: null, name: 'Påhittad Räntefond', action: 'KÖP', target_pct: 5 }, { ticker: null, name: 'Hälsovård via screenern', action: 'KÖP', target_pct: 5 }],
+    { fresh, funds: FUNDS, vetted: { 'NY.ST': 'ok', 'DYR.ST': 'entry' } });
+  const why = name => { const r = p.rows.find(x => x.ticker === name || x.name === name); return r.skipped || r.side; };
+  assert.deepEqual(['NY.ST', 'DYR.ST', 'OKÄND.ST', '4GLD.DE', 'A.ST', 'Påhittad Räntefond', 'Hälsovård via screenern'].map(why), ['buy', 'entry', 'unvetted', 'buy', 'buy', 'fund', 'unvetted']);
+});
+
+test('slutstegets kandidater: senaste utlåtandet per bolag, mot kursen och ingångsnivån', () => {
+  const now = Date.parse('2026-12-10T12:00:00Z'), at = days => new Date(now - days * 86400000).toISOString();
+  const deep = (ticker, action, days, more = {}) => ({ source: 'deep_analysis', ticker, name: 'Bolag ' + ticker, action, created_at: at(days), price: 100, currency: 'SEK', ...more });
+  const log = [deep('K.ST', 'KÖP', 3, { entry_price: 105 }), deep('K.ST', 'SÄLJ', 10), deep('H.ST', 'KÖP', 2, { entry_price: 95 }), deep('A.ST', 'AVVAKTA', 5, { entry_price: 90 }),
+    deep('B.ST', 'AVVAKTA', 5, { entry_price: 90 }), deep('C.ST', 'AVVAKTA', 5), deep('G.ST', 'KÖP', 6), deep('S.ST', 'SÄLJ', 1), deep('O.ST', 'KÖP', 50),
+    { ...deep('T.ST', 'KANDIDAT', 1), source: 'triage' }];
+  const q = { 'K.ST': { price: 104 }, 'H.ST': { price: 99 }, 'A.ST': { price: 89 }, 'B.ST': { price: 92 }, 'C.ST': { price: 80 }, 'G.ST': {}, 'S.ST': { price: 1 } };
+  const { list, vetted } = deepCandidates(log, q, { now, days: 45 });
+  assert.deepEqual(list.map(c => c.ticker), ['S.ST', 'H.ST', 'K.ST', 'A.ST', 'B.ST', 'C.ST', 'G.ST']);   // nyast först, O.ST är för gammal
+  assert.deepEqual(vetted, { 'H.ST': 'entry', 'K.ST': 'ok', 'A.ST': 'ok', 'B.ST': 'entry', 'C.ST': 'entry', 'G.ST': 'ok' });
+  const k = list.find(c => c.ticker === 'K.ST'), b = list.find(c => c.ticker === 'B.ST');
+  assert.deepEqual([k.verdict, k.price_now, k.entry_price, k.price_vs_entry_pct, k.can_buy_now, k.age_days, k.analysed], ['KÖP', 104, 105, -1, true, 3, '2026-12-07']);
+  assert.deepEqual([b.can_buy_now, b.why_not, b.price_vs_entry_pct], [false, 'kursen är över ingångsnivån', 2.2]);
+  assert.equal(list.find(c => c.ticker === 'C.ST').why_not, 'Avvakta utan ingångsnivå');
+  assert.equal(list.find(c => c.ticker === 'S.ST').why_not, 'djupanalysen sa Sälj');
+});

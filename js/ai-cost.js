@@ -23,6 +23,7 @@ const AICOST_CONTEXTS = {
   'deep_analysis':     { label: 'Du · institutionell djupanalys', bg: false },
   'cio':               { label: 'Du · CIO-analys', bg: false },
   'portfolio_review':  { label: 'Du · portföljgenomlysning', bg: false },
+  'portfolio_final':   { label: 'Du · slutsteget (orderlistan)', bg: false },
   'screener_triage':   { label: 'Du · AI-triage (screener)', bg: false },
   'engine-cio':        { label: 'Motor · CIO-analys', bg: true, job: 'cio' },
   'aifund':            { label: 'Du · AI-fond', bg: false },

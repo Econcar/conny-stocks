@@ -56,7 +56,8 @@ async function renderPortfolioContent() {
 }
 
 // ── Senaste genomlysningen av en portfölj ──
-// → { ts, needs } eller null. needs = avsnitt 5 (Strategisk vägledning): vad portföljen behöver.
+// → { ts, needs, decisions } eller null. needs = avsnitt 5 (Strategisk vägledning): vad portföljen behöver.
+// decisions = blocket <decisions> med målvikterna, till slutsteget (js/final-step.js). null för genomlysningar före 2026-12-08.
 let reviewCache = {}; // titel → { at, uid, value } – raden ritas på flera ställen
 async function latestReview(title) {
   const uid = currentUser ? currentUser.id : null, local = aiAnalyses.find(a => a.title === title);
@@ -72,7 +73,8 @@ async function latestReview(title) {
   const a = [hit.value, local].filter(Boolean).sort((x, y) => y.ts - x.ts)[0];
   if(!a) return null;
   const m = ('\n' + a.answer).match(/\n#{1,4}\s*5[.)][^\n]*\n([\s\S]*?)(?=\n#{1,4}\s*6[.)]|\n<|$)/);
-  return { ts: a.ts, needs: m ? m[1].trim().slice(0, 2000) : null };
+  const decisions = parseTagJson(a.answer, 'decisions');
+  return { ts: a.ts, needs: m ? m[1].trim().slice(0, 2000) : null, decisions: Array.isArray(decisions) ? decisions : null };
 }
 
 // ── Portföljen till triagen och djupanalysen ──
