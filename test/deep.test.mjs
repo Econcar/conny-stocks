@@ -72,7 +72,8 @@ test('aktien mot en global indexfond i kronor', () => {
 test('jämförelsebolagen: störst i dollar, utan bolaget självt och utan dubbelnoteringar', () => {
   const q = (symbol, longName, marketCap, currency, vol = 1) => ({ symbol, longName, marketCap, currency, averageDailyVolume3Month: vol });
   const quotes = [q('SAAB-B.ST', 'Saab AB', 380e9, 'SEK'), q('BA.L', 'BAE Systems plc', 62e9, 'GBp'), q('GE', 'GE Aerospace', 357e9, 'USD', 9e6),
-    q('GCP.DE', 'GE Aerospace                  R', 327e9, 'EUR', 10), q('RHM.DE', 'Rheinmetall AG', 80e9, 'EUR'), q('X', 'Utan börsvärde', null, 'USD')];
+    q('GCP.DE', 'GE Aerospace                  R', 327e9, 'EUR', 10), q('RHM.DE', 'Rheinmetall AG', 80e9, 'EUR'), q('X', 'Utan börsvärde', null, 'USD'),
+    q('GEC.F', 'General Electric Company', 322e9, 'EUR', 5)]; // samma bolag under sitt gamla namn: 357,8 miljarder dollar
   const p = D.pickPeers(quotes, 'SAAB-B.ST', 'Saab AB (publ)', { SEK: 10, GBP: 0.8, EUR: 0.9 });
   // GE 357, Rheinmetall 80 / 0,9 = 88,9 och BAE 62 miljarder pund / 0,8 = 77,5. Börsvärdet är i pund, fast kursen är i pence.
   assert.deepEqual(p.map(x => [x.symbol, x.market_cap_usd_bn]), [['GE', 357], ['RHM.DE', 88.9], ['BA.L', 77.5]]);

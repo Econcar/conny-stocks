@@ -135,7 +135,8 @@ function vsIndexFund(stock, index) {
 // Jämförelsebolag ur screenern: de största i samma bransch, i dollar, utan bolaget självt och utan samma bolag på en annan
 // börs. quotes = Yahoo-rader { symbol, shortName, longName, marketCap, currency, averageDailyVolume3Month }.
 // perUsd = { SEK: 10.3, GBP: 0.77, … }. Börsvärdet är i huvudvalutan även när kursen är i pence. Namnen jämförs på de första
-// tio tecknen, eftersom Yahoo kortar och fyller ut dem olika på olika börser ('GE Aerospace                  R').
+// tio tecknen, eftersom Yahoo kortar och fyller ut dem olika på olika börser ('GE Aerospace                  R'). Ibland har
+// noteringen på den andra börsen ett helt annat namn. Då avgör börsvärdet: inom en halv procent är det samma bolag.
 function pickPeers(quotes, ticker, name, perUsd, max = 5) {
   const norm = s => String(s || '').toLowerCase().replace(/\b(ab|publ|inc|corp(oration)?|ltd|plc|asa|oyj|sa|nv|ag|se|co|holdings?|group|class [ab]|ser\.? [ab]|ord|sh)\b/g, '').replace(/[^a-z0-9]/g, '').slice(0, 10);
   const minor = { GBp: 'GBP', GBX: 'GBP', ZAc: 'ZAR', ILA: 'ILS' };
@@ -147,7 +148,12 @@ function pickPeers(quotes, ticker, name, perUsd, max = 5) {
     const had = best.get(key);
     if (!had || (q.averageDailyVolume3Month || 0) > (had.q.averageDailyVolume3Month || 0)) best.set(key, { q, cap });
   }
-  return [...best.values()].sort((a, b) => b.cap - a.cap).slice(0, max).map(({ q, cap }) => ({ ...q, market_cap_usd_bn: dR(cap / 1e9, 1) }));
+  const vol = x => x.q.averageDailyVolume3Month || 0, kept = [];
+  for (const x of [...best.values()].sort((a, b) => b.cap - a.cap)) {
+    const twin = kept.findIndex(k => Math.abs(k.cap / x.cap - 1) < 0.005);
+    if (twin < 0) kept.push(x); else if (vol(x) > vol(kept[twin])) kept[twin] = x;
+  }
+  return kept.slice(0, max).map(({ q, cap }) => ({ ...q, market_cap_usd_bn: dR(cap / 1e9, 1) }));
 }
 
 if (typeof module !== 'undefined' && module.exports) {
