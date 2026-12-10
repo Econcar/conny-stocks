@@ -1243,9 +1243,10 @@ async function runPortfolioReview(kind, fundId) {
   // så att den är i samma enhet som kurshistoriken (portföljvyn räknar om pence → pund).
   // BEHÅLL loggas inte: varje innehav har en post, och de räknas ändå varken som träff eller miss.
   if(Array.isArray(decs)) {
-    const names = Object.fromEntries(ctx.portfolio.holdings.map(h => [String(h.ticker).toUpperCase(), h.name]));
-    recordDecisions('portfolio_review', title, decs.filter(x => x && normAction(x.action) !== 'BEHÅLL').map(x => ({ ticker: x.ticker, action: x.action, note: x.note,
-      name: names[String(x.ticker || '').toUpperCase()] || null })));
+    // Namnet och typen väljer jämförelseindex: fonder mot världsindex, guld mot guldpriset (shared/track.js).
+    const own = new Map(holdings.map(h => [String(h.ticker).toUpperCase(), h]));
+    recordDecisions('portfolio_review', title, decs.filter(x => x && normAction(x.action) !== 'BEHÅLL').map(x => { const h = own.get(String(x.ticker || '').toUpperCase());
+      return { ticker: x.ticker, action: x.action, note: x.note, name: h ? h.name : null, kind: h && h.content ? h.content.kind : null }; }));
   }
   const out = getOut();
   if(live() && out) {

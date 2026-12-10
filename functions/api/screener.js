@@ -50,7 +50,8 @@ export async function onRequest(context) {
   const list = (name, re) => (p.get(name) || '').split(',')
     .map(s => s.trim()).filter(s => s && re.test(s));
   const sectors = list('sector', /^[A-Za-z &-]{1,40}$/);
-  const industries = list('industry', /^[A-Za-z &-]{1,40}$/);
+  // Yahoos bolagsdata skriver branschen 'Drug Manufacturers - General', screenern 'Drug Manufacturers—General'. Båda tas emot.
+  const industries = list('industry', /^[A-Za-z &—-]{1,60}$/).map(s => s.replace(/\s+-\s+/, '—'));
   const regionsRaw = list('region', /^[a-z]{2,8}$/);
   const offset = Math.max(0, parseInt(p.get('offset'), 10) || 0);
   const size = Math.min(50, Math.max(1, parseInt(p.get('size'), 10) || 25));

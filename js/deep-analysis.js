@@ -20,10 +20,10 @@ REGEL 1: DU SKALL ALLTID GE SVARET FÖRST OCH SEDAN ANALYSEN.
 Börja direkt i första sektionen med din entydiga slutsats, rekommendation och prislapp.
 
 REGEL 2: TRANSPARENS KRING SEKTORKOLLEGOR.
-Eftersom sektorkollegor inte ingår i den inskickade datan från användaren får du använda 
-din egen förtränade kunskapsbas för peers och branschjämförelser. Du MÅSTE dock explicit 
-skriva ut: "[Baserat på intern förtränad kunskap]" när du refererar till konkurrenter 
-och externa multiplar.
+Underlaget har jämförelsebolag i samma bransch (peers) när de gick att hämta. Använd dem först.
+Tar du konkurrenter eller multiplar ur din egen förtränade kunskapsbas MÅSTE du explicit
+skriva ut: "[Baserat på intern förtränad kunskap]", och tänka på att uppgifterna kan vara
+inaktuella (uppköp, avnoteringar).
 
 Strukturera analysen strikt enligt följande rubriker:
 
@@ -50,8 +50,8 @@ Strukturera analysen strikt enligt följande rubriker:
 
 ### 5. Värdering & Förväntningsbild (Reverse Valuation)
 - Värderingsmultiplar: EV/EBITDA, P/E och FCF Yield i relation till bolagets 4–5-årssnitt.
-- Sektorkollegor: Ange jämförbara bolag och hur värderingen står sig (ange tydligt att kollegorna 
-  hämtas via intern förtränad kunskap).
+- Sektorkollegor: Jämför med peers i underlaget och hur värderingen står sig. Kollegor utöver dem
+  märks enligt regel 2.
 - Vad är inprisat i dagens kurs? Vilken tillväxttakt och marginal måste bolaget leverera 
   för att försvara värderingen?
 
@@ -76,9 +76,9 @@ const deepR2 = v => deepOk(v) ? Math.round(v * 100) / 100 : null;
 const deepMn = v => deepOk(v) ? Math.round(v / 1e6) : null; // belopp i miljoner
 
 // Årsbokslut (4–5 år) ur Yahoos fundamentals-timeseries – underlaget för
-// vinstkvalitet (FCF vs nettoresultat, capex, SBC) och historiska multiplar.
+// vinstkvalitet (FCF vs nettoresultat, capex, SBC) och historiska multiplar (deepHistory i shared/deep.js).
 // Yahoo slutade leverera omsättning, EBITDA och antal aktier (TotalRevenue, EBITDA, DilutedAverageShares) i serien, upptäckt
-// 2026-12-08. Saknas de räknas de fram ur fälten på sista raden, se deepHistory.
+// 2026-12-08. Saknas de räknas de fram ur fälten på sista raden.
 const DEEP_TS_TYPES = ['TotalRevenue','NetIncome','FreeCashFlow','CapitalExpenditure','StockBasedCompensation',
   'EBITDA','NetDebt','InterestExpense','DilutedAverageShares',
   'OperatingRevenue','EBIT','ReconciledDepreciation','OrdinarySharesNumber'];
@@ -100,34 +100,45 @@ async function fetchAnnualFundamentals(ticker) {
   return { currency, rows: Object.values(byPeriod).sort((a, b) => a.period.localeCompare(b.period)) };
 }
 
-// Multiplar per räkenskapsår, räknade på kursen vid bokslutsmånadens slut. Bara när
-// rapport- och handelsvaluta är samma – annars blir kvoterna meningslösa.
-// Utan antal aktier i snitt under året används medelvärdet av årets början och slut. Det ger vinsten per aktie på någon
-// procent när (Apple 2024: 6,11, Volvo 2024: 24,78, båda som rapporterat). sharesNow = dagens börsvärde / kurs: ett
-// depåbevis kan vara flera aktier (Shell: två) eller en del av en (Astra: en halv), och kursen gäller beviset.
-function deepHistory(ann, monthClose, priceCur, sharesNow) {
-  if(!ann || !ann.rows.length) return null;
-  const same = !!(ann.currency && priceCur && ann.currency === priceCur);
-  const count = (r, prev) => r.DilutedAverageShares || (r.OrdinarySharesNumber ? (r.OrdinarySharesNumber + ((prev && prev.OrdinarySharesNumber) || r.OrdinarySharesNumber)) / 2 : null);
-  const latest = ann.rows.map(r => count(r)).filter(Boolean).pop(), ratio = latest && sharesNow ? latest / sharesNow : 1;
-  const perPaper = ratio >= 1.5 ? Math.round(ratio) : ratio <= 0.67 ? 1 / Math.round(1 / ratio) : 1;
-  return ann.rows.map((r, i) => {
-    const px = same ? monthClose[r.period.slice(0, 7)] : null, shares = (count(r, ann.rows[i - 1]) || 0) / perPaper || null;
-    const ebitda = r.EBITDA != null ? r.EBITDA : r.EBIT != null && r.ReconciledDepreciation != null ? r.EBIT + r.ReconciledDepreciation : null;
-    const mcap = (px != null && shares) ? px * shares : null;
-    const ev = (mcap != null && r.NetDebt != null) ? mcap + r.NetDebt : null;
-    return {
-      fiscal_year_end: r.period,
-      revenue_mn: deepMn(r.TotalRevenue != null ? r.TotalRevenue : r.OperatingRevenue), net_income_mn: deepMn(r.NetIncome), fcf_mn: deepMn(r.FreeCashFlow),
-      capex_mn: deepMn(r.CapitalExpenditure), sbc_mn: deepMn(r.StockBasedCompensation), ebitda_mn: deepMn(ebitda),
-      net_debt_mn: deepMn(r.NetDebt), interest_expense_mn: deepMn(r.InterestExpense), eps: shares && r.NetIncome != null ? deepR2(r.NetIncome / shares) : null,
-      fcf_to_net_income_pct: (r.FreeCashFlow != null && r.NetIncome > 0) ? deepR1(r.FreeCashFlow / r.NetIncome * 100) : null,
-      price_at_fy_end: deepR2(px),
-      pe: (mcap && r.NetIncome > 0) ? deepR1(mcap / r.NetIncome) : null,
-      fcf_yield_pct: (mcap && r.FreeCashFlow != null) ? deepR1(r.FreeCashFlow / mcap * 100) : null,
-      ev_ebitda: (ev != null && ebitda > 0) ? deepR1(ev / ebitda) : null
-    };
-  });
+// Månadsstängningar ur Yahoos chart: { 'YYYY-MM': kurs }. Månadens stämpel är midnatt den första i börsens tidszon,
+// sommar- eller vintertid. Tolv timmar senare är det rätt månad överallt. (Dagens tidsskillnad gav fel månad för halva
+// året, så brutna räkenskapsår fick fel kurs.)
+function deepMonths(cr) {
+  const out = {};
+  if(!cr) return out;
+  const ts = cr.timestamp || [], cl = ((cr.indicators && cr.indicators.quote && cr.indicators.quote[0]) || {}).close || [];
+  ts.forEach((t, i) => { if(cl[i] != null) out[new Date((t + 43200) * 1000).toISOString().slice(0, 7)] = cl[i]; });
+  return out;
+}
+async function deepMonthly(sym, range = '10y') {
+  const j = await fetchYahoo(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym)}?interval=1mo&range=${range}`).catch(() => null);
+  const cr = j && j.chart && j.chart.result && j.chart.result[0];
+  return cr ? { meta: cr.meta || {}, months: deepMonths(cr) } : null;
+}
+// Valutornas månadskurser i enheter per dollar (SEK=X, DKK=X …) → { SEK: { 'YYYY-MM': 10.5 }, … }.
+async function deepFxMonths(ccys) {
+  const list = [...new Set(ccys.filter(c => c && c !== 'USD'))];
+  const got = await Promise.all(list.map(c => deepMonthly(c + '=X')));
+  return Object.fromEntries(list.map((c, i) => [c, got[i] ? got[i].months : {}]));
+}
+
+// De största bolagen i samma bransch, med samma omräknade nyckeltal som triagen. null = branschen saknas eller
+// screenern svarade inte. Yahoo tar inte branscher med kommatecken i namnet.
+async function deepPeers(ticker, name, industry) {
+  if(!industry || industry.includes(',')) return null;
+  try {
+    const j = await (await fetch(`/api/screener?industry=${encodeURIComponent(industry)}&size=25&tradable=1`)).json();
+    const quotes = (j.finance && j.finance.result && j.finance.result[0] && j.finance.result[0].quotes) || [];
+    const top = pickPeers(quotes, ticker, name, await fundFxRates());
+    const fs = await Promise.all(top.map(q => fetchFundamentals(q.symbol).catch(() => null)));
+    return top.map((q, i) => {
+      const t = triageData(q, fs[i]);
+      return { ticker: t.ticker, name: t.name, market: t.market, currency: t.currency, market_cap_usd_bn: q.market_cap_usd_bn,
+        pe_ttm: t.pe_ttm, pe_forward: t.pe_forward, ev_ebitda: t.ev_ebitda, fcf_yield_pct: t.fcf_yield_pct, roe_pct: t.roe_pct,
+        operating_margin_pct: t.operating_margin_pct, revenue_growth_pct: t.revenue_growth_pct, net_debt_to_ebitda: t.net_debt_to_ebitda,
+        ...(t.price_to_book != null ? { price_to_book: t.price_to_book } : {}), dividend_yield_pct: t.dividend_yield_pct, chg_52w_pct: t.chg_52w_pct };
+    });
+  } catch(e) { return null; }
 }
 
 // Insynshandel: SEC Form 4 (US, redan i fund) eller Finansinspektionen (.ST, delar cache med kortet).
@@ -218,39 +229,53 @@ async function deepDecisionContext(ticker, company, cio) {
       ...(row ? { held_as: row.name, return_since_purchase_pct: row.return_vs_gav_pct != null ? row.return_vs_gav_pct : row.return_since_purchase_pct } : {}) } : null };
   }
   const v = latestDeepVerdict(ticker);
-  out.previous_deep_analysis = v ? { date: day(v.created_at), action: v.action, price_then: v.price, reason: v.note || null } : null;
+  const since = v && v.price > 0 && company.price > 0 && (!v.currency || !company.currency || v.currency === company.currency) ? Math.round((company.price / v.price - 1) * 1000) / 10 : null;
+  out.previous_deep_analysis = v ? { date: day(v.created_at), action: v.action, price_then: v.price, price_change_since_pct: since,
+    ...(v.entry_price != null ? { entry_price: v.entry_price } : {}), ...(v.horizon_months ? { horizon_months: v.horizon_months } : {}), reason: v.note || null } : null;
   return { out, label: pf ? pf.label : null, client: clientOf(pf && pf.fund) };
 }
 
 // Context Aggregator: ett strukturerat JSON-underlag inför anropet.
 async function buildDeepAnalysisContext(ticker, name) {
   const f = (currentStockMeta && currentStockMeta.fund) || await fetchFundamentals(ticker) || {};
-  const [chart, ann, perf, insider, market, mega, news] = await Promise.all([
+  const commodity = deepCommodity(f.industry);
+  const [chart, ann, perf, insider, market, mega, news, acwi, cmd, peers, reports] = await Promise.all([
     fetchYahoo(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker)}?interval=1mo&range=10y`).catch(() => null),
     fetchAnnualFundamentals(ticker).catch(() => null),
     buildPerfContext(ticker),
     deepInsider(ticker, name, f),
     marketBlock(),
     deepMegatrends(ticker, name),
-    deepNews(ticker)
+    deepNews(ticker),
+    deepMonthly('ACWI'),
+    commodity ? deepMonthly(commodity.symbol, '5y') : null,
+    deepPeers(ticker, name, f.industry),
+    nextReports([ticker])
   ]);
 
   // Kurs + månadsstängningar (för multiplar vid varje bokslut).
   const cr = chart && chart.chart && chart.chart.result && chart.chart.result[0];
   const meta = (cr && cr.meta) || {};
-  const cur = meta.currency || f.currency || null;
+  const cur = meta.currency || f.currency || null, trade = normPriceCurrency(cur);
   const price = meta.regularMarketPrice != null ? meta.regularMarketPrice : null;
-  const monthClose = {};
-  if(cr) {
-    // Månadens stämpel är midnatt den första i börsens tidszon, sommar- eller vintertid. Tolv timmar senare är det rätt
-    // månad överallt. (Dagens tidsskillnad gav fel månad för halva året, så brutna räkenskapsår fick fel kurs.)
-    const ts = cr.timestamp || [], cl = cr.indicators.quote[0].close || [];
-    ts.forEach((t, i) => { if(cl[i] != null) monthClose[new Date((t + 43200) * 1000).toISOString().slice(0, 7)] = cl[i]; });
-  }
+  const monthClose = deepMonths(cr);
+  const fx = await deepFxMonths(['SEK', trade.ccy, ann && ann.currency]);
 
   const netDebt = (f.debt != null && f.cash != null) ? f.debt - f.cash : null;
-  const history = deepHistory(ann, monthClose, cur, f.mcap && price ? f.mcap / (price / normPriceCurrency(cur).div) : null);
+  const history = deepHistory(ann, monthClose, trade, f.mcap && price ? f.mcap / (price / trade.div) : null, fx);
+  const hasMultiples = history && history.some(h => h.pe || h.ev_ebitda || h.fcf_yield_pct);
+  const otherCcy = ann && ann.currency && trade.ccy && ann.currency !== trade.ccy;
 
+  // Aktien och en global indexfond (ACWI), båda i kronor, de månader båda har.
+  const months = Object.keys(monthClose).filter(m => acwi && acwi.months[m] != null).sort();
+  const inSek = (v, c, m) => { const k = deepRate(fx, c, 'SEK', m); return k != null ? v * k : null; };
+  const pairs = months.map(m => [inSek(monthClose[m] / trade.div, trade.ccy, m), inSek(acwi.months[m], 'USD', m)]).filter(([a, b]) => a != null && b != null);
+  const vs = vsIndexFund(pairs.map(p => p[0]), pairs.map(p => p[1]));
+  const fxNow = Object.keys(fx[trade.ccy] || {}).sort(), lastM = fxNow[fxNow.length - 1];
+  const ccyChange = mBack => { if(!lastM || trade.ccy === 'SEK') return null; const d = new Date(lastM + '-15'); d.setMonth(d.getMonth() - mBack);
+    const a = deepRate(fx, trade.ccy, 'SEK', lastM), b = deepRate(fx, trade.ccy, 'SEK', d.toISOString().slice(0, 7)); return a && b ? Math.round((a / b - 1) * 1000) / 10 : null; };
+
+  const valuation = hasMultiples ? historyValuation(history, { price, pe: f.pe, ev: f.ev, mcap: f.mcap, ev_ebitda: f.evEbitda, fcf_yield_pct: f.fcfYield }) : null;
   return {
     as_of: new Date().toISOString().slice(0, 10),
     company: {
@@ -272,12 +297,18 @@ async function buildDeepAnalysisContext(ticker, name) {
       price_performance: (perf || '').replace(/^\s*Kursutveckling:\s*/, '').trim() || null,
       analysts: { target_mean: deepR2(f.targetMean), target_low: deepR2(f.targetLow), target_high: deepR2(f.targetHigh),
                   count: f.numAnalysts || null, recommendation: f.recommendation || null },
+      next_report_date: reports[ticker] || null,
       description: f.description ? f.description.slice(0, 1500) : null
     },
     historical_annual: history,
-    historical_note: ann && ann.currency && cur && ann.currency !== cur
-      ? `Rapportvaluta ${ann.currency} skiljer sig från handelsvaluta ${cur} – historiska multiplar ej beräknade.`
-      : !history || !history.some(h => h.pe || h.ev_ebitda || h.fcf_yield_pct) ? 'Historiska multiplar gick inte att räkna, eftersom bokslutssiffrorna saknas.' : null,
+    historical_note: hasMultiples ? null : otherCcy && history && !history.some(h => h.fx_report_to_trade)
+      ?`Rapportvaluta ${ann.currency} skiljer sig från handelsvaluta ${trade.ccy}, och växelkursen gick inte att hämta – historiska multiplar ej beräknade.`
+      : 'Historiska multiplar gick inte att räkna, eftersom bokslutssiffrorna saknas.',
+    valuation_vs_history: valuation,
+    peers,
+    commodity: commodity && cmd ? { name: commodity.name, symbol: commodity.symbol, ...commodityBlock(Object.keys(cmd.months).sort().map(m => cmd.months[m])) } : null,
+    index_fund_comparison: vs ? { index_fund: 'MSCI ACWI (global indexfond) i kronor', ...vs,
+      ...(trade.ccy !== 'SEK' ? { currency_vs_sek: { currency: trade.ccy, change_1y_pct: ccyChange(12), change_5y_pct: ccyChange(60) } } : {}) } : null,
     insider_trading: insider,
     market,
     megatrends: mega,
@@ -292,18 +323,19 @@ function deepUserMessage(ctx, client) {
 Om underlaget:
 - Fält som slutar på _mn är belopp i miljoner i bolagets rapportvaluta (financial_currency). Börsvärde, EV och kurser är i handelsvalutan (currency).
 - Skiljer sig valutorna åt är EV, EV/EBITDA, P/S, P/B, forward P/E och FCF-yield redan omräknade av plattformen där det behövs; currency_note visar kursen eller varför ett tal saknas. Räkna inte om dem själv.
-- historical_annual är bolagets räkenskapsår, 4–5 år bakåt (mer historik finns inte). Multiplarna där är beräknade på kursen vid respektive bokslut och är underlaget för 4–5-årssnitten.${ctx.historical_note ? ' historical_note säger varför de saknas för det här bolaget. Skriv det i avsnitt 5 i stället för att uppskatta ett snitt.' : ''}
+- historical_annual är bolagets räkenskapsår, 4–5 år bakåt (mer historik finns inte). Multiplarna där är beräknade på kursen vid respektive bokslut, med växelkursen samma månad när rapportvalutan är en annan (fx_report_to_trade).${ctx.historical_note ? ' historical_note säger varför de saknas för det här bolaget. Skriv det i avsnitt 5 i stället för att uppskatta ett snitt.' : ''}${ctx.valuation_vs_history ? `
+- valuation_vs_history är plattformens snitt av multiplarna i historical_annual, dagens tal och price_at_average: kursen (i currency, samma enhet som price) där dagens P/E, EV/EBITDA och FCF-yield skulle möta snittet. Utgå från dem och från peers när du sätter ingångsnivån i avsnitt 1, och skriv vilket mått du valde. Räkna inte fram egna kursnivåer.` : ''}${ctx.peers && ctx.peers.length ? '\n- peers är de största bolagen i samma bransch (industry) bland dem som går att handla, med multiplarna omräknade på samma sätt. Jämför med dem i avsnitt 5. market_cap_usd_bn är börsvärdet i miljarder dollar.' : '\n- Jämförelsebolag gick inte att hämta för den här branschen.'}${ctx.commodity ? '\n- commodity är priset på råvaran som styr branschen, med förändring och läget i femårsintervallet (0 = lägst, 100 = högst). Väg in den i avsnitt 2 och 6.' : ''}${ctx.index_fund_comparison ? '\n- index_fund_comparison är aktien mot en global indexfond, båda i kronor och utan utdelningar. Skriv i avsnitt 7 om aktien har gett mer än indexfonden för risken (max_drawdown), och vad valutan betyder för en svensk ägare (currency_vs_sek: + = valutan har stärkts mot kronan).' : ''}${ctx.company.next_report_date ? '\n- next_report_date är nästa rapport. Säg i avsnitt 1 om det är värt att vänta på den.' : ''}
 - market är dagens marknadsdata, samma som CIO-analysen bygger på. risk_and_credit i den är riskbarometern.
 ${CIO_SERIES_NOTES}
-- Sektorkollegor ingår inte i underlaget.
 - ${client && client !== 'test' ? 'Rekommendationen i avsnitt 1 ska gälla på klientens horisont. Marknadsläget de närmaste månaderna hör hemma i avsnitt 7. Det får påverka ingångsnivån, men inte ensamt avgöra om aktien är Köp, Avvakta eller Sälj.'
     : 'Skriv i avsnitt 1 vilken horisont rekommendationen gäller.'}${ctx.cio_directive ? `
 - cio_directive är plattformens gällande makrosyn (allocation = råden i fast form, age_days = hur gammal den är). Tillämpa den på bolaget i avsnitt 2 och 7 i stället för att härleda en egen regim. Säger siffrorna i market tydligt emot den skriver du det i en mening, men håll fast vid direktivet.${cioHeldText(ctx.cio_directive, 'Låt det inte ensamt bära tesen.')}` : ''}${ctx.portfolio ? `
 - portfolio är klientens portfölj i procent, med fondernas innehåll inräknat. this_company är vad som redan ägs av bolaget, direkt och via fonder (null = inget). Rekommendationen i avsnitt 1 gäller aktien i sig. Skriv sedan i avsnitt 7 vad den betyder för just den här portföljen: ${ctx.portfolio.allocation_targets ? 'om aktiedelen har plats för ett köp (allocation_targets: now_pct är läget och target_pct målet enligt klientens profil), ' : ''}vad ett köp gör med vikten i sektorn (company_sector), om det fyller ett behov i needs, och om bolaget redan ägs, om innehavet ska ökas, behållas eller minskas. Ange inga belopp.` : ''}${ctx.triage ? `
 - triage är varför AI-triagen valde ut bolaget. Pröva skälen mot siffrorna i stället för att utgå från dem.` : ''}${ctx.previous_deep_analysis ? `
-- previous_deep_analysis är vårt förra utlåtande och kursen då. Säg i avsnitt 1 om du ändrar det, och vad som har hänt sedan dess.` : ''}
+- previous_deep_analysis är vårt förra utlåtande, kursen och ingångsnivån då och hur kursen har gått sedan dess. Säg i avsnitt 1 om du ändrar det, och vad som har hänt sedan dess.` : ''}
 - null eller saknade fält betyder att datan inte gick att hämta. Hitta inte på siffror för dem, säg att de saknas.
-- Avsluta hela svaret med en maskinläsbar rad som inte visas för användaren: <decision>{"action": "KÖP"}</decision> – action är KÖP, AVVAKTA eller SÄLJ, samma som din rekommendation i avsnitt 1.
+- Avsluta hela svaret med en maskinläsbar rad som inte visas för användaren: <decision>{"action": "AVVAKTA", "entry_price": 123.4, "horizon_months": 36}</decision>
+  action är KÖP, AVVAKTA eller SÄLJ, samma som din rekommendation i avsnitt 1. entry_price är ingångsnivån ur avsnitt 1 som ett tal i currency, samma enhet som price: vid AVVAKTA kursen du väntar på, vid KÖP den högsta kurs du köper till, vid SÄLJ null. horizon_months är hur många månader rekommendationen gäller.
 
 <underlag>
 ${JSON.stringify(ctx, null, 1)}
@@ -440,7 +472,7 @@ async function runDeepAnalysis() {
   const status = txt => { if(live()) memoStatus(out, txt); };
   btn.disabled = true; btn.textContent = '✦ Analyserar…';
 
-  status('Samlar underlag: nyckeltal, bokslutshistorik, CIO-direktivet, portföljen, megatrender och nyheter…');
+  status('Samlar underlag: nyckeltal, bokslutshistorik, jämförelsebolag, CIO-direktivet, portföljen, megatrender och nyheter…');
   const cio = await latestCioDirective();
   if(!cioAgeOk(cio)) {
     if(live()) out.innerHTML = `<div class="info-msg">${CIO_AGE_STOP}</div>`;
@@ -469,7 +501,9 @@ async function runDeepAnalysis() {
   saveAnalysis({ ts: Date.now(), title: deepTitle, model: pick.model, answer: `_Byggde på: ${basis}._\n\n${text}`, cost: costMeta });
   // Rekommendationen till beslutsloggen (AI:ns träffsäkerhet).
   const dec = parseTagJson(text, 'decision');
+  const num = v => { const x = parseFloat(String(v == null ? '' : v).replace(',', '.')); return x > 0 ? x : null; }; // även "285,5"
   if(dec && dec.action) recordDecisions('deep_analysis', deepTitle, [{ ticker, name, action: dec.action, price: c.price, currency: c.currency,
+    entry_price: num(dec.entry_price), horizon_months: num(dec.horizon_months) && Math.round(num(dec.horizon_months)),
     note: ((text.match(/###\s*1\.[^\n]*\n([\s\S]*?)(\n###|$)/) || [])[1] || '').replace(/[#*_<>]/g, '').trim().slice(0, 400) }]);
 
   if(live()) {

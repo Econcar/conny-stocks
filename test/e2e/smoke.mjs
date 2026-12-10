@@ -690,7 +690,7 @@ try {
         out.pm = pmPortfolioStructure(); const msg = pmUserMessage({ portfolio: out.pm }); out.pmRules = [/Räkna dem som likviditet/, /unclassified: det går inte att se/].every(x => x.test(msg));
 
         // Triagen, startad utan att portföljvyn har öppnats.
-        pfEnriched = []; getApiKey = () => 'sk-test'; recordAiUsage = () => {}; recordDecisions = () => {}; saveAnalysis = a => { saved.unshift(a); };
+        pfEnriched = []; getApiKey = () => 'sk-test'; recordAiUsage = () => {}; const rec = []; recordDecisions = (s, t, l) => { rec.push(...l); }; saveAnalysis = a => { saved.unshift(a); };
         aiPick = async () => ({ model: 'claude-sonnet-5', effort: 'high', request: n => ({ model: 'claude-sonnet-5', max_tokens: n }) });
         triageGrossList = async () => ({ total: 3, quotes: [], list: [{ ticker: 'NOVO-B.CO', name: 'Novo Nordisk A/S' }, { ticker: 'LLY', name: 'Eli Lilly and Company' }, { ticker: 'LLY2', name: 'Eli Lilly' }, { ticker: 'AZN.ST', name: 'AstraZeneca PLC' }] });
         callClaudeStream = async b => { sent = b.messages[0].content; return { text: answer, usage: { input_tokens: 1000, output_tokens: 10 }, stop_reason: 'end_turn' }; };
@@ -701,12 +701,12 @@ try {
         out.cards = text('#triage-out'); out.savedTriage = saved[0].answer.split('\n\n')[1];
 
         // Djupanalysen av triagens val: direktivet, portföljen, triagens skäl och förra utlåtandet.
-        aiDecisionsLocal = [{ id: 'd', source: 'deep_analysis', ticker: 'NOVO-B.CO', action: 'AVVAKTA', direction: 0, price: 300, created_at: '2026-11-01T10:00:00Z', title: 't', note: 'För dyr' }];
+        aiDecisionsLocal = [{ id: 'd', source: 'deep_analysis', ticker: 'NOVO-B.CO', action: 'AVVAKTA', direction: 0, price: 300, created_at: '2026-11-01T10:00:00Z', title: 't', note: 'För dyr', entry_price: 260, horizon_months: 24 }];
         buildDeepAnalysisContext = async () => ({ company: { ticker: 'NOVO-B.CO', name: 'Novo Nordisk B', full_name: 'Novo Nordisk A/S', sector: 'Healthcare', industry: 'Drug Manufacturers', price: 281, currency: 'DKK' } });
-        currentTicker = 'NOVO-B.CO'; currentStockName = 'Novo Nordisk B'; currentIsFund = false; answer = '### 1. Tes\nKöp.\n<decision>{"action":"KÖP"}</decision>';
-        await runDeepAnalysis(); const d = underlag();
+        currentTicker = 'NOVO-B.CO'; currentStockName = 'Novo Nordisk B'; currentIsFund = false; answer = '### 1. Tes\nKöp.\n<decision>{"action":"KÖP","entry_price":"285,5","horizon_months":36}</decision>';
+        rec.length = 0; await runDeepAnalysis(); const d = underlag(); out.rec = rec.map(x => [x.action, x.entry_price, x.horizon_months].join()).join(' / ');
         out.deep = { own: d.portfolio.this_company, sector: d.portfolio.company_sector, holdings: 'holdings' in d.portfolio, triage: d.triage, prev: d.previous_deep_analysis, cio: d.cio_directive.allocation.equities,
-          rules: [/i stället för att härleda en egen regim/, /Rekommendationen i avsnitt 1 gäller aktien i sig/, /Pröva skälen mot siffrorna/, /Säg i avsnitt 1 om du ändrar det/].every(x => x.test(sent)), saved: saved[0].answer.split('\n')[0] };
+          rules: [/i stället för att härleda en egen regim/, /Rekommendationen i avsnitt 1 gäller aktien i sig/, /Pröva skälen mot siffrorna/, /Säg i avsnitt 1 om du ändrar det/, /entry_price är ingångsnivån ur avsnitt 1/].every(x => x.test(sent)), saved: saved[0].answer.split('\n')[0] };
         // För gammal CIO-analys: frågan ställs även här, och Avbryt gör inget anrop.
         cioAge = 9; sent = ''; asked.length = 0; await runDeepAnalysis(); out.old = [asked.join(), sent === '', document.getElementById('d-deep-btn').disabled, text('#d-deep-out')]; cioAge = 0;
 
@@ -738,7 +738,9 @@ try {
     assert(/Du äger redan bolaget: 10,0 % av portföljen/.test(r.cards) && /Ägs via fonder: 5,0 % av portföljen/.test(r.cards) && /^Portföljen vägdes in: Min portfölj, behov ur genomlysningen \d{4}-\d\d-\d\d\.\nIngen investerarprofil var ifylld\.$/.test(r.savedTriage), 'triagens kort: ' + r.cards + ' / ' + r.savedTriage);
     const d = r.deep;
     assert(d.own.direct_pct === 10 && d.own.held_as === 'Novo Nordisk ADR' && d.own.return_since_purchase_pct === 25 && d.sector === 'Hälsovård' && !d.holdings && d.cio === 'UNDERVIKT', 'djupanalysens underlag: ' + JSON.stringify(d));
-    assert(d.triage.reason === 'Billig.' && d.triage.rank === 1 && d.prev.action === 'AVVAKTA' && d.prev.price_then === 300 && d.prev.reason === 'För dyr' && d.rules, 'djupanalysens bakgrund: ' + JSON.stringify(d));
+    assert(d.triage.reason === 'Billig.' && d.triage.rank === 1 && d.prev.action === 'AVVAKTA' && d.prev.price_then === 300 && d.prev.reason === 'För dyr' && d.prev.entry_price === 260 && d.prev.horizon_months === 24 && d.prev.price_change_since_pct === -6.3 && d.rules, 'djupanalysens bakgrund: ' + JSON.stringify(d));
+    // Ingångsnivån skrevs med decimalkomma, som text. Den läses ändå.
+    assert(r.rec === 'KÖP,285.5,36', 'djupanalysens utlåtande till loggen: ' + r.rec);
     assert(/^_Byggde på: motorns dagliga CIO-analys \(2026-12-08\), Min portfölj, behov ur genomlysningen .*, AI-triagen \d{4}-\d\d-\d\d\._$/.test(d.saved), 'sparad djupanalys: ' + d.saved);
     assert(r.old[0] === 'fråga' && r.old[1] && r.old[2] === false && /Avbrutet, inget AI-anrop gjordes/.test(r.old[3]), 'gammal CIO-analys: ' + JSON.stringify(r.old));
     assert(r.off.join() === 'false,false,true' && r.fund.name === 'Testfonden' && r.fund.classes === '{"Aktier":48,"Långa räntor":32,"Likvider":20}' && /Väg in Testfonden ?1 innehav · ingen genomlysning/.test(r.fundUse), 'av eller annan portfölj: ' + JSON.stringify([r.off, r.fund, r.fundUse]));
@@ -932,6 +934,10 @@ try {
         const deep = await buildDeepAnalysisContext('AAPL', 'Apple'), h = x => { const y = x.historical_annual[x.historical_annual.length - 1]; return [y.price_at_fy_end, y.pe, y.eps, y.ev_ebitda, y.fcf_yield_pct, y.revenue_mn, y.ebitda_mn, x.historical_note].join(); };
         out.history = [h(deep)]; annual = [{ ...year, period: '2026-09-30', EBITDA: 2000 * M, TotalRevenue: 6000 * M, DilutedAverageShares: 200 * M }]; out.history.push(h(await buildDeepAnalysisContext('AAPL', 'Apple'))); // depåbevis = två aktier, och Yahoos egna fält när de finns
         annual = [{ period: '2026-09-30', NetIncome: 1000 * M }]; const gap = await buildDeepAnalysisContext('AAPL', 'Apple'); out.gap = [gap.historical_note, /Skriv det i avsnitt 5 i stället för att uppskatta/.test(deepUserMessage(gap, null)), /Skriv det i avsnitt 5/.test(deepUserMessage(deep, null))].join();
+        annual = [{ ...year, period: '2026-08-31', OrdinarySharesNumber: 90 * M }, { ...year, period: '2026-09-30', OrdinarySharesNumber: 90 * M }]; const annUsd = fetchAnnualFundamentals;
+        fetchAnnualFundamentals = async () => ({ currency: 'DKK', rows: annual }); const dkk = await buildDeepAnalysisContext('AAPL', 'Apple'); fetchAnnualFundamentals = annUsd;
+        out.dkk = [dkk.historical_annual.map(y => y.pe + '@' + y.fx_report_to_trade).join(), dkk.valuation_vs_history && dkk.valuation_vs_history.average.pe, dkk.historical_note,
+          /valuation_vs_history är plattformens snitt/.test(deepUserMessage(dkk, null)), /Jämförelsebolag gick inte att hämta/.test(deepUserMessage(dkk, null)), !!dkk.peers].join('|');
         out.deep = [deep.market.risk_and_credit.vix.regime, 'macro' in deep || 'risk_regime' in deep, /- market är dagens marknadsdata/.test(deepUserMessage({ ...deep, cio_directive: null }, null))].join();
         return out;
       } finally {
@@ -966,6 +972,9 @@ try {
     assert(r.deep === 'Oro,false,true', 'djupanalysens marknadsdata: ' + r.deep);
     assert(r.history[0] === '90,9,10,7,5,5000,1500,' && r.history[1] === '90,9,10,5.3,5,6000,2000,', 'djupanalysens historik: ' + r.history.join(' / '));
     assert(r.gap === 'Historiska multiplar gick inte att räkna, eftersom bokslutssiffrorna saknas.,true,false', 'saknad historik: ' + r.gap);
+    // Rapporterar i danska kronor, handlas i dollar: 80 och 90 kronor per dollar vid de två boksluten. Augusti: 7 200 miljoner dollar mot
+    // 1 000 / 80 = 12,5 miljoner. September: 8 100 mot 11,1.
+    assert(r.dkk === '576@0.0125,729@0.0111|652.5||true|true|false', 'historik i annan valuta: ' + r.dkk);
   });
 
   await check('ett fel hos Yahoo ser inte ut som "inga bolag matchar"', async () => {
@@ -1376,7 +1385,7 @@ try {
     assert(bolag.includes('VOLV-B.ST') && action === 'KANDIDAT', 'raden saknas i vyn: ' + r.cells.join(' | '));
     assert(/%/.test(m1) && /%/.test(m3) && /^om \d+ d$/.test(m6), `horisonter fel: ${m1} / ${m3} / ${m6}`);
     assert(r.csv.length === 2 && r.csv[0].startsWith('\uFEFFDatum;Källa;Bolag') && /;VOLV-B\.ST;KANDIDAT;\d+,\d\d;/.test(r.csv[1])
-      && /;väntar \d{4}-\d\d-\d\d;;test$/.test(r.csv[1]), 'CSV-exporten fel: ' + r.csv.join(' / '));
+      && /;väntar \d{4}-\d\d-\d\d;;;;test$/.test(r.csv[1]), 'CSV-exporten fel: ' + r.csv.join(' / '));
     const p = r.period;
     assert(p.n === 1 && p.label === 'Period 1' && p.snapRows === 1 && p.snapN === 1 && p.m1done === 1 && /^ai-traffsakerhet-period-1-.*\.csv$/.test(p.dl),
       'perioden sparades fel: ' + JSON.stringify(p));
@@ -1387,6 +1396,29 @@ try {
     assert(p.refreshed, 'ögonblicksbilden uppdaterades inte i efterhand');
     // 100 dagar gammalt beslut: 1 och 3 mån klara, 6 mån förfaller om 82 dagar.
     assert(/Nästa utvärdering · 6 mån: om 8[123] dagar \(.+, 1 beslut\)/.test(r.next) && !/1 mån|3 mån/.test(r.next), 'nästa utvärdering fel: ' + r.next);
+  });
+
+  await check('uppföljningen: ingångsnivån, CIO-råden och triagen mot de bortvalda', async () => {
+    const r = await evaluate(`
+      localStorage.removeItem('ai_decisions'); aiDecisionsLocal = [];
+      const realA = aiAnalyses, realDays = cioTrackDays;
+      try {
+        const s = await fetchChartSeries('VOLV-B.ST', '3mo', '1d'), t0 = Date.now() - 40 * 86400000, p0 = closeOnOrAfter(s, t0);
+        aiDecisionsLocal = [{ id: 'e2e-1', source: 'deep_analysis', ticker: 'VOLV-B.ST', name: 'Volvo B', action: 'AVVAKTA', direction: 0, price: p0, currency: 'SEK', benchmark: '^OMX', bench_price: null,
+          created_at: new Date(t0).toISOString(), entry_price: Math.round(p0 / 2), horizon_months: 36, title: 't' }];
+        saveDecisionsLocal();
+        cioTrackDays = async () => [{ date: new Date(t0).toISOString().slice(0, 10), rf: 2, allocation: { equities: 'UNDERVIKT', gold: 'NEUTRAL', usd_hedge: 'JA' } }];
+        aiAnalyses = [{ ts: t0, title: 'AI-triage: 1 av 3 bolag (Sverige)', answer: '### AI-triage: 1 av 3 bolag\\nFilter: Sverige\\n\\n1. **Volvo B (VOLV-B.ST)**, Industri – Stark.\\n\\n<gross_list>["VOLV-B.ST","ERIC-B.ST","SAND.ST"]</gross_list>' }];
+        trackFilter = 'alla'; trackPeriod = 'current'; showSection('track');
+        for(let i = 0; i < 80 && !(document.querySelector('#track-body table') && document.querySelector('#track-cio table')); i++) await new Promise(r => setTimeout(r, 250));
+        const t = sel => (document.querySelector(sel) || {}).textContent.replace(/\\s+/g, ' ').trim();
+        const action = t('#track-body tbody tr td:nth-child(4)'), cio = t('#track-cio');
+        await runTriageTrack();
+        return { action, cio, tri: t('#track-triage-body') };
+      } finally { cioTrackDays = realDays; aiAnalyses = realA; localStorage.removeItem('ai_decisions'); aiDecisionsLocal = []; }`);
+    assert(/^AVVAKTA ?ingång [\d\s\u00a0]+(,\d+)? · nu \+[\d,]+ % över$/.test(r.action), 'ingångsnivån: ' + r.action);
+    assert(/CIO-råden per tillgångsslag · 1 dagliga analyser/.test(r.cio) && /Aktier ?världsindex \(ACWI\) i kronor ?undervikt 1 ?(100|0) % \(\d\/1\)/.test(r.cio) && /Säkra dollarn ?dollarn mot kronan ?ja 1/.test(r.cio), 'CIO-råden: ' + r.cio);
+    assert(/\d{4}-\d\d-\d\d ?Sverige ?[+−]?[\d,]+ % \(1\) ?[+−]?[\d,]+ % \(2\) ?[+−]?[\d,]+ % ?[+−]?[\d,]+ % ?om \d+ d ?om \d+ d/.test(r.tri), 'triagen mot de bortvalda: ' + r.tri);
   });
 
   await check('modellportfölj: skapa, köp, sälj och kassa', async () => {

@@ -22,6 +22,11 @@ create table if not exists public.ai_decisions (
   note        text                                     -- AI:ns motivering
 );
 
+-- Djupanalysens ingångsnivå och horisont (2026-12-10). Kör filen igen om tabellen fanns sedan tidigare. Utan kolumnerna
+-- sparas de bara i webbläsaren, och vyn AI:ns träffsäkerhet säger till.
+alter table public.ai_decisions add column if not exists entry_price numeric;      -- kursen djupanalysen väntar på (Avvakta) eller köper upp till (Köp)
+alter table public.ai_decisions add column if not exists horizon_months smallint; -- hur många månader rekommendationen gäller
+
 create index if not exists ai_decisions_user_idx on public.ai_decisions (user_id, created_at desc);
 
 alter table public.ai_decisions enable row level security;

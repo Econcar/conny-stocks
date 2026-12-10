@@ -6,16 +6,16 @@
 // ══════════ AI:NS BESLUTSLOGG ══════════
 // AI-triagen, portföljgenomlysningen och djupanalysen loggar sina rekommendationer här
 // (recordDecisions) med kurs och jämförelseindex vid beslutet. Uppföljningen räknas fram
-// när vyn öppnas, ur Yahoos kurshistorik – inget serverjobb behövs. Sparas lokalt och,
+// när vyn öppnas, ur Yahoos kurshistorik och i kronor (shared/track.js) – inget serverjobb behövs. Sparas lokalt och,
 // inloggad, i Supabase-tabellen ai_decisions (supabase-ai-decisions.sql).
 const DECISION_SOURCES = { triage: 'AI-triage', portfolio_review: 'Portföljgenomlysning', deep_analysis: 'Djupanalys' };
 // Åtgärd → riktning: +1 = AI:n tror på aktien, -1 = tror inte, 0 = neutral (räknas inte som träff/miss).
 const DECISION_DIRECTION = { 'KÖP': 1, 'ÖKA': 1, 'KANDIDAT': 1, 'BEHÅLL': 0, 'AVVAKTA': 0, 'MINSKA': -1, 'SÄLJ': -1 };
-const TRACK_HORIZONS = [['1m', 30, '1 mån'], ['3m', 91, '3 mån'], ['6m', 182, '6 mån']];
 
 let aiDecisionsLocal = (() => { try { return JSON.parse(localStorage.getItem('ai_decisions') || '[]'); } catch(e) { return []; } })();
 let aiDecisionsAll = null;       // senaste sammanslagna listan (moln + lokalt) från loadDecisions
 let decisionsCloudMissing = false; // tabellen ai_decisions finns inte (än) – loggen är då bara lokal
+let decisionsColsMissing = false;  // kolumnerna entry_price och horizon_months saknas – de sparas då bara lokalt
 let trackFilter = 'alla';
 let trackRows = [];              // senast visade rader { d, o } – för exporten
 function saveDecisionsLocal() { try { localStorage.setItem('ai_decisions', JSON.stringify(aiDecisionsLocal.slice(0, 2000))); } catch(e) {} }
@@ -69,7 +69,7 @@ function trackStats(rs) {
   return { n: rs.length, alpha: directed.length ? directed.reduce((s, r) => s + r.d.direction * r.o.sinceExcess, 0) / directed.length : null, h };
 }
 const trackSnapshotRow = ({ d, o }) => ({ id: d.id, date: d.created_at, source: d.source, ticker: d.ticker, name: d.name, action: d.action,
-  price: d.price, benchmark: d.benchmark, since_stock: o.sinceStock, since_bench: o.sinceBench, since_excess: o.sinceExcess,
+  price: d.price, entry_price: d.entry_price == null ? null : d.entry_price, benchmark: o.bench === undefined ? d.benchmark : o.bench, since_stock: o.sinceStock, since_bench: o.sinceBench, since_excess: o.sinceExcess,
   h: Object.fromEntries(TRACK_HORIZONS.map(([k]) => { const h = o.h[k] || {};
     return [k, h.pending != null ? { due: new Date(h.due).toISOString() } : { excess: h.excess == null ? null : h.excess, hit: h.hit == null ? null : h.hit }]; })),
   note: d.note || null });
@@ -87,12 +87,27 @@ function periodWindow(periods, p) {
 }
 const inWindow = ([from, to], d) => { const t = Date.parse(d.created_at); return t >= from && t < to; };
 
-// Utfall för en lista beslut (hämtar kurshistorik för aktier och index).
+// Kurshistorik i uppföljningens form ({ t, c, ccy }, shared/track.js) via Yahoos spark, 15 papper per fråga.
+async function trackSeries(symbols, sinceMs) {
+  const days = (Date.now() - sinceMs) / 86400000;
+  const range = days <= 25 ? '1mo' : days <= 80 ? '3mo' : days <= 175 ? '6mo' : days <= 360 ? '1y' : days <= 720 ? '2y' : '5y';
+  const raw = await fetchSparkSeries([...new Set(symbols.filter(Boolean))], range);
+  return Object.fromEntries(Object.entries(raw).map(([k, s]) => [k, { t: s.dates.map(d => Date.parse(d) + 86399999), c: s.closes, ccy: trackCcy(s.currency) }]));
+}
+// Valutorna per dollar som behövs för att räkna i kronor: { SEK: serie, EUR: serie, … }.
+async function trackFx(ccys, sinceMs) {
+  const list = [...new Set(['SEK', ...ccys.map(trackCcy)].filter(c => c && c !== 'USD'))];
+  const h = await trackSeries(list.map(c => c + '=X'), sinceMs);
+  return Object.fromEntries(list.map(c => [c, h[c + '=X']]).filter(([, s]) => s));
+}
+
+// Utfall för en lista beslut, i kronor: { d, o (decisionOutcome), e (entryStatus) }.
 async function trackOutcomes(list) {
   if(!list.length) return [];
-  const since = Math.min(...list.map(d => Date.parse(d.created_at)));
-  const hist = await trackHistories([...new Set([...list.map(d => d.ticker), ...list.map(d => d.benchmark)])], since);
-  return list.map(d => ({ d, o: decisionOutcome(d, hist) }));
+  const since = Math.min(...list.map(d => Date.parse(d.created_at))), bench = d => decisionBenchmark(d.ticker, d);
+  const hist = await trackSeries([...list.map(d => d.ticker), ...list.map(bench)], since);
+  const fx = await trackFx([...list.map(d => d.currency), ...Object.values(hist).map(s => s.ccy), ...list.map(d => TRACK_BENCH_CCY[bench(d)])], since);
+  return list.map(d => ({ d, o: decisionOutcome(d, hist, fx), e: entryStatus(d, hist[d.ticker]) }));
 }
 
 function setTrackPeriod(p) { trackPeriod = p; renderTrack(); }
@@ -170,13 +185,9 @@ async function refreshPeriodSnapshots(periods, allRows) {
   }
 }
 
-// Lokalt jämförelseindex utifrån tickerns börssuffix.
-function decisionBenchmark(ticker) {
-  const suf = ((String(ticker).match(/\.[A-Z]+$/i) || [''])[0]).toUpperCase();
-  return { '.ST': '^OMX', '.CO': '^OMXC25', '.HE': '^OMXH25', '.OL': 'OBX.OL', '.TO': '^GSPTSE', '.V': '^GSPTSE' }[suf]
-    || (suf ? '^STOXX50E' : '^GSPC');
-}
-const BENCH_LABELS = { '^OMX': 'OMXS30', '^OMXC25': 'OMXC25', '^OMXH25': 'OMXH25', 'OBX.OL': 'OBX', '^GSPTSE': 'TSX', '^STOXX50E': 'Euro Stoxx 50', '^GSPC': 'S&P 500' };
+// Jämförelseindexet väljs i shared/track.js (decisionBenchmark), efter vad papperet är.
+const BENCH_LABELS = { '^OMX': 'OMXS30', '^OMXC25': 'OMXC25', '^OMXH25': 'OMXH25', 'OBX.OL': 'OBX', '^GSPTSE': 'TSX', '^STOXX50E': 'Euro Stoxx 50', '^GSPC': 'S&P 500',
+  ACWI: 'MSCI ACWI', EEM: 'MSCI EM', 'GC=F': 'Guldpriset', 'SI=F': 'Silverpriset' };
 
 function normAction(a) {
   const s = String(a || '').toUpperCase();
@@ -197,7 +208,8 @@ function parseTagJson(text, tag) {
   try { return JSON.parse(m[1].replace(/^```(?:json)?\s*/, '').replace(/\s*```$/, '')); } catch(e) { return null; }
 }
 
-// items: [{ ticker, name?, action, price?, currency?, note? }]. Kurser som saknas – och
+// items: [{ ticker, name?, kind?, action, price?, currency?, note?, entry_price?, horizon_months? }]. kind = holdingContent-typen,
+// som väljer jämförelseindex. Kurser som saknas – och
 // jämförelseindexens nivå – hämtas nu. Beslut utan kurs (t.ex. påhittad ticker) sparas inte.
 // Samma källa + ticker + åtgärd inom ett dygn räknas som samma beslut (t.ex. en triage
 // som körs om) – annars väger det dubbelt i träffprocenten.
@@ -209,17 +221,19 @@ async function recordDecisions(source, title, items) {
   items = (items || []).map(it => ({ ...it, ticker: String(it.ticker || '').trim(), action: normAction(it.action) }))
     .filter(it => it.ticker && it.action && !recent.has(decisionKey({ source, ...it })));
   if(!items.length) return 0;
-  const need = [...new Set([...items.filter(i => i.price == null).map(i => i.ticker), ...items.map(i => decisionBenchmark(i.ticker))])];
+  const benchOf = it => decisionBenchmark(it.ticker, it);
+  const need = [...new Set([...items.filter(i => i.price == null).map(i => i.ticker), ...items.map(benchOf)].filter(Boolean))];
   let q = {};
   try { q = await fetchQuotesChunked(need); } catch(e) {}
   const now = new Date().toISOString();
   const rows = items.map(it => {
-    const bench = decisionBenchmark(it.ticker), live = q[it.ticker] || {};
+    const bench = benchOf(it), live = q[it.ticker] || {};
     const price = it.price != null ? +it.price : live.price;
     return { id: crypto.randomUUID(), created_at: now, source, title: title || null, ticker: it.ticker, name: it.name || null,
       action: it.action, direction: DECISION_DIRECTION[it.action], price: price != null && isFinite(price) ? price : null,
-      currency: it.currency || live.currency || null, benchmark: bench, bench_price: q[bench] ? q[bench].price : null,
-      note: it.note ? String(it.note).slice(0, 500) : null };
+      currency: it.currency || live.currency || null, benchmark: bench, bench_price: bench && q[bench] ? q[bench].price : null,
+      note: it.note ? String(it.note).slice(0, 500) : null,
+      ...(it.entry_price > 0 ? { entry_price: +it.entry_price } : {}), ...(it.horizon_months > 0 ? { horizon_months: Math.round(it.horizon_months) } : {}) };
   }).filter(r => r.price != null);
   if(!rows.length) return 0;
   aiDecisionsLocal = [...rows, ...aiDecisionsLocal];
@@ -229,11 +243,22 @@ async function recordDecisions(source, title, items) {
   // Misslyckas det ligger beslutet kvar lokalt och laddas upp av loadDecisions() senare.
   if(sb && currentUser) {
     try {
-      const { error } = await sb.from('ai_decisions').insert(rows.map(r => ({ ...r, user_id: currentUser.id })));
+      const error = await insertDecisionRows(rows);
       decisionsCloudMissing = !!(error && /ai_decisions/.test(error.message));
     } catch(e) {}
   }
   return rows.length;
+}
+
+// Till molnet. Saknas kolumnerna för ingångsnivå och horisont (supabase-ai-decisions.sql är inte omkörd) sparas resten,
+// och de två finns kvar lokalt.
+const DECISION_NEW_COLS = ['entry_price', 'horizon_months'];
+async function insertDecisionRows(rows) {
+  const strip = r => Object.fromEntries(Object.entries(r).filter(([k]) => !DECISION_NEW_COLS.includes(k)));
+  const send = rs => sb.from('ai_decisions').insert(rs.map(r => ({ ...r, user_id: currentUser.id })));
+  let { error } = await send(decisionsColsMissing ? rows.map(strip) : rows);
+  if(error && /entry_price|horizon_months/.test(error.message)) { decisionsColsMissing = true; ({ error } = await send(rows.map(strip))); }
+  return error;
 }
 
 // Dubbletter (samma källa/ticker/åtgärd inom ett dygn): behåll den första, ta bort resten.
@@ -256,10 +281,12 @@ async function loadDecisions() {
     const { data, error } = await sb.from('ai_decisions').select('*').order('created_at', { ascending: false }).limit(2000);
     if(error) { if(/ai_decisions/.test(error.message)) decisionsCloudMissing = true; return aiDecisionsLocal; }
     decisionsCloudMissing = false;
-    const ids = new Set(data.map(d => d.id));
+    const ids = new Set(data.map(d => d.id)), localById = new Map(aiDecisionsLocal.map(d => [d.id, d]));
     const localOnly = aiDecisionsLocal.filter(d => !ids.has(d.id));
-    if(localOnly.length) await sb.from('ai_decisions').insert(localOnly.map(r => ({ ...r, user_id: currentUser.id })));
-    const { keep, drop } = splitDuplicateDecisions([...data, ...localOnly]);
+    if(localOnly.length) await insertDecisionRows(localOnly);
+    // Fält som molnet saknar (ingångsnivån innan kolumnen fanns) hämtas från den lokala kopian.
+    const merged = data.map(d => localById.has(d.id) ? { ...localById.get(d.id), ...d } : d);
+    const { keep, drop } = splitDuplicateDecisions([...merged, ...localOnly]);
     if(drop.length) {
       const dropIds = new Set(drop.map(d => d.id));
       aiDecisionsLocal = aiDecisionsLocal.filter(d => !dropIds.has(d.id)); saveDecisionsLocal();
@@ -279,7 +306,8 @@ function verdictBadge(ticker) {
   if(!v) return '';
   const col = v.direction > 0 ? 'var(--green)' : v.direction < 0 ? 'var(--red)' : 'var(--amber)';
   const date = new Date(v.created_at).toLocaleDateString('sv-SE', { day: 'numeric', month: 'short' });
-  return `<span class="verdict" style="color:${col};border-color:${col}" title="Institutionell djupanalys ${escHtml(date)} – klicka för att läsa" onclick="event.stopPropagation();openSavedAnalysis('${escQuote(v.title || '')}')">${escHtml(v.action)} · ${escHtml(date)}</span>`;
+  const entry = v.entry_price > 0 && v.action !== 'SÄLJ' ? fmtSekNum(v.entry_price, 2) : null;
+  return `<span class="verdict" style="color:${col};border-color:${col}" title="Institutionell djupanalys ${escHtml(date)}${entry ? `, ingångsnivå ${escHtml(entry)} ${escHtml(v.currency || '')}` : ''} – klicka för att läsa" onclick="event.stopPropagation();openSavedAnalysis('${escQuote(v.title || '')}')">${escHtml(v.action)} · ${escHtml(date)}${entry && v.action === 'AVVAKTA' ? ` · ≤ ${escHtml(entry)}` : ''}</span>`;
 }
 
 // Öppnar en sparad analys (efter titel) i Sparade analyser, utfälld.
@@ -302,7 +330,7 @@ async function deleteDecision(id) {
   renderTrack();
 }
 
-// Första stängningen på/efter ett datum, och senaste stängningen.
+// Första stängningen på/efter ett datum, och senaste stängningen, i Yahoos chart-form ({ ts, closes }).
 function closeOnOrAfter(s, ms) {
   if(!s) return null;
   for(let i = 0; i < s.ts.length; i++) if(s.ts[i] * 1000 >= ms && s.closes[i] != null) return s.closes[i];
@@ -314,35 +342,6 @@ function lastClose(s) {
   return null;
 }
 
-// Utfall per beslut: utveckling sedan beslutet, mot index, och vid 1/3/6 mån (när de nåtts).
-// "Mot index" = aktiens utveckling minus indexets. Träff = rätt riktning mot index.
-function decisionOutcome(d, hist) {
-  const s = hist[d.ticker], b = hist[d.benchmark];
-  const t0 = new Date(d.created_at).getTime();
-  const p0 = d.price, b0 = d.bench_price != null ? d.bench_price : closeOnOrAfter(b, t0);
-  const ret = (p, p0x) => (p != null && p0x) ? p / p0x - 1 : null;
-  const sinceStock = ret(lastClose(s), p0), sinceBench = ret(lastClose(b), b0);
-  const out = { sinceStock, sinceBench, sinceExcess: (sinceStock != null && sinceBench != null) ? sinceStock - sinceBench : null, h: {} };
-  for(const [k, days] of TRACK_HORIZONS) {
-    const due = t0 + days * 86400000;
-    if(Date.now() < due) { out.h[k] = { pending: Math.ceil((due - Date.now()) / 86400000), due }; continue; }
-    const rs = ret(closeOnOrAfter(s, due), p0), rb = ret(closeOnOrAfter(b, due), b0);
-    const excess = (rs != null && rb != null) ? rs - rb : null;
-    out.h[k] = { excess, hit: (excess != null && d.direction) ? d.direction * excess > 0 : null };
-  }
-  return out;
-}
-
-async function trackHistories(symbols, sinceMs) {
-  const days = (Date.now() - sinceMs) / 86400000;
-  const range = days <= 25 ? '1mo' : days <= 80 ? '3mo' : days <= 175 ? '6mo' : days <= 360 ? '1y' : days <= 720 ? '2y' : '5y';
-  const out = {};
-  for(let i = 0; i < symbols.length; i += 6) {
-    await Promise.all(symbols.slice(i, i + 6).map(async sym => { out[sym] = await fetchChartSeries(sym, range, '1d'); }));
-  }
-  return out;
-}
-
 function setTrackFilter(f) { trackFilter = f; renderTrack(); }
 
 // Exportera vyn som CSV för Excel (semikolon, decimalkomma, BOM så att å/ä/ö blir rätt).
@@ -350,13 +349,14 @@ function trackCsv(rows) {
   const num = (v, dec) => v == null || !isFinite(v) ? '' : v.toFixed(dec).replace('.', ',');
   const pctNum = v => num(v == null ? null : v * 100, 2);
   const q = v => { const t = String(v == null ? '' : v); return /[;"\n\r]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
-  const head = ['Datum', 'Källa', 'Bolag', 'Ticker', 'Åtgärd', 'Kurs då', 'Sedan dess %', 'Index', 'Index %', 'Mot index %',
-    ...TRACK_HORIZONS.flatMap(([, , l]) => [l + ' mot index %', l + ' träff']), 'AI:ns motivering'];
-  const lines = rows.map(({ d, o }) => [
+  const head = ['Datum', 'Källa', 'Bolag', 'Ticker', 'Åtgärd', 'Kurs då', 'Sedan dess % (SEK)', 'Index', 'Index % (SEK)', 'Mot index %',
+    ...TRACK_HORIZONS.flatMap(([, , l]) => [l + ' mot index %', l + ' träff']), 'Ingångsnivå', 'Ingångsnivån nådd', 'AI:ns motivering'];
+  const lines = rows.map(({ d, o, e }) => [
     new Date(d.created_at).toLocaleDateString('sv-SE'), DECISION_SOURCES[d.source] || d.source, d.name || d.ticker, d.ticker, d.action,
-    num(d.price, 2), pctNum(o.sinceStock), BENCH_LABELS[d.benchmark] || d.benchmark, pctNum(o.sinceBench), pctNum(o.sinceExcess),
+    num(d.price, 2), pctNum(o.sinceStock), o.bench ? BENCH_LABELS[o.bench] || o.bench : 'inget', pctNum(o.sinceBench), pctNum(o.sinceExcess),
     ...TRACK_HORIZONS.flatMap(([k]) => { const h = o.h[k] || {};
       return h.pending != null ? ['väntar ' + new Date(h.due).toLocaleDateString('sv-SE'), ''] : [pctNum(h.excess), h.hit == null ? '' : h.hit ? 'ja' : 'nej']; }),
+    e ? num(e.entry, 2) : '', e ? (e.reached ? new Date(e.reached).toLocaleDateString('sv-SE') : 'nej') : '',
     String(d.note || '').replace(/\s+/g, ' ').trim()
   ].map(q).join(';'));
   return '\uFEFF' + [head.map(q).join(';'), ...lines].join('\r\n');
@@ -407,7 +407,10 @@ async function renderTrack() {
       ? warn('Tabellen <b>ai_decisions</b> saknas i Supabase – loggen sparas bara i den här webbläsaren. Kör <b>supabase-ai-decisions.sql</b> i Supabase → SQL Editor.') : '')
     + (trackPeriodsCloudMissing
       ? warn('Tabellen <b>ai_track_periods</b> saknas i Supabase – avslutade perioder sparas bara i den här webbläsaren (och som CSV). Kör <b>supabase-ai-track-periods.sql</b> i Supabase → SQL Editor, så laddas de upp automatiskt.')
-      : periods.length && !(sb && currentUser) ? warn('Du är inte inloggad – avslutade perioder sparas bara i den här webbläsaren (och som CSV). Logga in så sparas de i databasen.') : '');
+      : periods.length && !(sb && currentUser) ? warn('Du är inte inloggad – avslutade perioder sparas bara i den här webbläsaren (och som CSV). Logga in så sparas de i databasen.') : '')
+    + (decisionsColsMissing ? warn('Kör <b>supabase-ai-decisions.sql</b> igen i Supabase → SQL Editor. Den lägger till kolumnerna för djupanalysens ingångsnivå och horisont. Till dess sparas de bara i den här webbläsaren.') : '');
+  // CIO-råden och triagen mot de bortvalda följs upp oavsett vilka beslut som visas.
+  const extras = `<div id="track-cio"></div>${trackFilter === 'alla' || trackFilter === 'triage' ? triageTrackHtml() : ''}`;
 
   // Utfall för alla beslut (alla perioder behövs till jämförelsetabellen och ögonblicksbilderna).
   const allRows = await trackOutcomes(periods.length ? all : all.filter(d => inWindow(win, d)));
@@ -449,7 +452,8 @@ async function renderTrack() {
         }).join('')}</tbody></table></div></div>` : '';
 
   if(!list.length) {
-    body.innerHTML = cloudNote + periodNote + periodCmp + `<div class="info-msg">Inga beslut${trackFilter === 'alla' ? '' : ' för ' + DECISION_SOURCES[trackFilter]} ${sel ? 'i perioden' : periods.length ? 'i den nya perioden än' : 'loggade än'}. Kör <b>AI-triage</b> i Aktiescreenern, <b>Portföljgenomlysning</b> eller <b>Institutionell djupanalys</b> – rekommendationerna hamnar här automatiskt.</div>`;
+    body.innerHTML = cloudNote + periodNote + periodCmp + `<div class="info-msg">Inga beslut${trackFilter === 'alla' ? '' : ' för ' + DECISION_SOURCES[trackFilter]} ${sel ? 'i perioden' : periods.length ? 'i den nya perioden än' : 'loggade än'}. Kör <b>AI-triage</b> i Aktiescreenern, <b>Portföljgenomlysning</b> eller <b>Institutionell djupanalys</b> – rekommendationerna hamnar här automatiskt.</div>` + extras;
+    renderCioTrack();
     return;
   }
 
@@ -486,14 +490,14 @@ async function renderTrack() {
     // Färgen följer om AI:n hade rätt (✓/✗) – för Sälj är en aktie som gått sämre än index rätt.
     : `<td style="text-align:right;color:${h.excess == null ? 'var(--text3)' : h.hit != null ? (h.hit ? 'var(--green)' : 'var(--red)') : (h.excess >= 0 ? 'var(--green)' : 'var(--red)')}">${pct(h.excess)}${h.hit == null ? '' : h.hit ? ' ✓' : ' ✗'}</td>`;
   const actCol = a => DECISION_DIRECTION[a] > 0 ? 'var(--green)' : DECISION_DIRECTION[a] < 0 ? 'var(--red)' : 'var(--text2)';
-  const table = rows.map(({ d, o }) => `<tr>
+  const table = rows.map(({ d, o, e }) => `<tr>
       <td style="white-space:nowrap">${new Date(d.created_at).toLocaleDateString('sv-SE')}</td>
       <td style="font-size:12px;color:var(--text2)">${escHtml(DECISION_SOURCES[d.source] || d.source)}</td>
       <td style="cursor:pointer" onclick="loadStock('${escQuote(d.ticker)}','${escQuote(d.name || d.ticker)}')" title="${escHtml(d.note || '')}">${escHtml(d.name || d.ticker)}<div style="font-size:10px;color:var(--text3);font-family:var(--mono)">${escHtml(d.ticker)}</div></td>
-      <td style="font-weight:600;color:${actCol(d.action)}">${escHtml(d.action)}</td>
+      <td style="font-weight:600;color:${actCol(d.action)}">${escHtml(d.action)}${e && d.action !== 'SÄLJ' ? `<div style="font-size:10px;font-weight:400;color:var(--text3)" title="Ingångsnivån ur djupanalysen">${e.reached ? `ingång ${fmtSekNum(e.entry, 2)} nådd ${dShort(e.reached)}` : `ingång ${fmtSekNum(e.entry, 2)} · nu ${pct(e.distance)} över`}</div>` : ''}</td>
       <td style="text-align:right" class="td-mono">${fmtSekNum(d.price, 2)}</td>
       ${cell(o.sinceStock)}
-      <td style="text-align:right;color:var(--text2)" title="${escHtml(BENCH_LABELS[d.benchmark] || d.benchmark)}">${pct(o.sinceBench)}</td>
+      <td style="text-align:right;color:var(--text2)" title="${escHtml(o.bench ? BENCH_LABELS[o.bench] || o.bench : 'Inget jämförelseindex')}">${pct(o.sinceBench)}</td>
       ${cell(o.sinceExcess)}
       ${TRACK_HORIZONS.map(([k]) => hcell(o.h[k])).join('')}
       <td><span class="wl-remove" title="Ta bort" onclick="deleteDecision('${escQuote(d.id)}')" style="cursor:pointer;opacity:.6">×</span></td>
@@ -514,9 +518,90 @@ async function renderTrack() {
         ${TRACK_HORIZONS.map(([, , l]) => `<th style="text-align:right">${l}</th>`).join('')}<th></th></tr></thead>
       <tbody>${table}</tbody></table></div></div>
     <div style="font-size:11px;color:var(--text3);margin-top:10px;line-height:1.6">
-      Utveckling i aktiens egen valuta mot dess lokala index (OMXS30, S&amp;P 500, Euro Stoxx 50 …), utan utdelningar.
+      Utveckling i kronor, mot ett jämförelseindex i kronor, utan utdelningar. Aktier jämförs med sin börs (OMXS30, S&amp;P 500, Euro Stoxx 50 …), fonder med världsindex (MSCI ACWI) eller sin marknad, guld med guldpriset. Räntefonder har inget index.
       <b>Mot index</b> = aktiens utveckling minus indexets. <b>✓</b> = AI:n hade rätt riktning: Köp/Öka/Kandidat slog index, Sälj/Minska gick sämre än index.
       Behåll och Avvakta räknas inte i träffprocenten. Håll muspekaren över ett bolag för AI:ns motivering.
     </div>`;
+  body.insertAdjacentHTML('beforeend', extras);
+  renderCioTrack();
   setUpdatedStamp('stamp-track');
+}
+
+// ── CIO-råden per tillgångsslag (motorns dagliga analyser, cio_analysis) ──
+async function cioTrackDays() {
+  if(!cloudEnabled || !sb) return [];
+  const from = new Date(Date.now() - 400 * 86400000).toISOString().slice(0, 10);
+  const { data, error } = await sb.from('cio_analysis').select('date,allocation:snapshot->allocation,readings:snapshot->readings').gte('date', from).order('date', { ascending: true });
+  if(error) return [];
+  const rows = (data || []).filter(r => r.allocation), rate = r => r.readings && r.readings.se_tbill_3m_pct != null ? +r.readings.se_tbill_3m_pct : null;
+  let rf = (rows.find(r => rate(r) != null) || {}).readings; rf = rf ? +rf.se_tbill_3m_pct : null; // dagar före första avläsningen får den första
+  return rows.map(r => { if(rate(r) != null) rf = rate(r); return { date: r.date, allocation: r.allocation, rf }; });
+}
+async function renderCioTrack() {
+  const el = document.getElementById('track-cio');
+  if(!el) return;
+  try {
+    const days = await cioTrackDays();
+    if(!days.length || !document.getElementById('track-cio')) return;
+    const since = Date.parse(days[0].date), hist = await trackSeries(['ACWI', 'GC=F'], since), fx = await trackFx(['USD'], since);
+    const rows = cioFollowUp(days, hist, fx);
+    const pct = v => v == null ? '–' : (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v * 100).toFixed(1).replace('.', ',') + ' %';
+    const cell = h => h.calls ? `<b style="color:${h.hits / h.calls >= 0.5 ? 'var(--green)' : 'var(--red)'}">${Math.round(h.hits / h.calls * 100)} %</b> <span class="muted">(${h.hits}/${h.calls}) · ${pct(h.alpha)}</span>`
+      : `<span class="muted">${h.pending ? 'väntar' : '–'}</span>`;
+    const stances = s => Object.entries(s).map(([k, n]) => `${k.toLowerCase()} ${n}`).join(', ') || '–';
+    el.innerHTML = `<div class="card" style="padding:0;margin-top:14px"><div class="card-title" style="padding:12px 14px 0">CIO-råden per tillgångsslag · ${days.length} dagliga analyser sedan ${new Date(days[0].date).toLocaleDateString('sv-SE')}</div>
+      <div class="table-wrap"><table class="pf-table"><thead><tr><th style="text-align:left">Råd</th><th style="text-align:left">Mäts med</th><th style="text-align:left">Dagar per råd</th>
+        ${TRACK_HORIZONS.map(([, , l]) => `<th style="text-align:right">${l}</th>`).join('')}</tr></thead>
+      <tbody>${rows.map(r => `<tr><td>${escHtml(r.what)}</td><td style="font-size:12px;color:var(--text2)">${escHtml(r.proxy)}</td><td style="font-size:12px">${escHtml(stances(r.stances))}</td>
+        ${TRACK_HORIZONS.map(([k]) => `<td style="text-align:right">${cell(r.h[k])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
+      <div style="font-size:11px;color:var(--text3);padding:8px 14px 12px;line-height:1.6">Varje dags råd räknas för sig, så råd som gällt länge väger tyngre. Övervikt är rätt när tillgångsslaget gav mer än den svenska
+        3-månadersräntan, undervikt när det gav mindre. Procenten efter träffarna är snittet över eller under räntan, i rådets riktning. Neutral räknas inte.
+        Säkra dollarn: Ja är rätt när dollarn föll mot kronan, Nej när den steg. Långa räntor följs inte upp, eftersom Yahoo saknar ett svenskt obligationsindex.
+        Korta räntor och likvider är själva måttstocken.</div></div>`;
+  } catch(e) { console.warn('CIO-uppföljningen:', e.message); }
+}
+
+// ── Triagen mot de bolag den valde bort (bruttolistan sparas sist i triagen sedan 2026-12-08) ──
+function triageTrackHtml() {
+  return `<div class="card" id="track-triage" style="margin-top:14px"><div class="card-title">Triagen mot de bortvalda</div>
+    <div id="track-triage-body" style="font-size:13px;color:var(--text2);line-height:1.6">Jämför triagens val med bolagen i bruttolistan som den valde bort, lika viktat och i kronor.
+      Det hämtar kurser för upp till 150 bolag per triage, så det räknas bara när du ber om det.
+      <button class="ghost-btn" style="margin-left:8px" onclick="runTriageTrack()">Räkna de fem senaste</button></div></div>`;
+}
+async function savedTriages(n) {
+  const list = aiAnalyses.filter(a => /^AI-triage:/.test(a.title || ''));
+  if(sb && currentUser) {
+    try {
+      const { data } = await sb.from('analyses').select('created_at,title,answer').like('title', 'AI-triage:%').order('created_at', { ascending: false }).limit(n * 2);
+      (data || []).forEach(r => list.push({ ts: Date.parse(r.created_at), title: r.title, answer: r.answer }));
+    } catch(e) {}
+  }
+  const seen = new Set();
+  return list.sort((a, b) => b.ts - a.ts).map(a => {
+    const t = parseSavedTriage(a), gross = parseTagJson(a.answer, 'gross_list'), key = a.title + '|' + Math.round(a.ts / 300000);
+    if(!t || !Array.isArray(gross) || !gross.length || seen.has(key)) return null;
+    seen.add(key);
+    return { ts: a.ts, filters: t.filters, picks: t.picks.map(p => p.ticker), gross };
+  }).filter(Boolean).slice(0, n);
+}
+async function runTriageTrack() {
+  const el = document.getElementById('track-triage-body');
+  if(!el) return;
+  el.innerHTML = '<span class="spinner"></span> Hämtar triagerna och kurserna…';
+  try {
+    const list = await savedTriages(5);
+    if(!list.length) { el.textContent = 'Ingen sparad triage har bruttolistan. Den sparas med triager körda från den 8 december 2026.'; return; }
+    const since = Math.min(...list.map(t => t.ts)), hist = await trackSeries([...new Set(list.flatMap(t => t.gross))], since);
+    const fx = await trackFx(Object.values(hist).map(s => s.ccy), since);
+    const pct = v => v == null ? '–' : (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v * 100).toFixed(1).replace('.', ',') + ' %';
+    const col = v => v == null ? 'var(--text3)' : v >= 0 ? 'var(--green)' : 'var(--red)';
+    const part = r => r.pending != null ? `<span class="muted">om ${r.pending} d</span>` : `<b style="color:${col(r.diff)}">${pct(r.diff)}</b>`;
+    el.innerHTML = `<div class="table-wrap"><table class="pf-table"><thead><tr><th style="text-align:left">Triage</th><th style="text-align:left">Filter</th>
+      <th style="text-align:right">Valda</th><th style="text-align:right">Bortvalda</th><th style="text-align:right">Skillnad</th>${TRACK_HORIZONS.map(([, , l]) => `<th style="text-align:right">${l}</th>`).join('')}</tr></thead>
+      <tbody>${list.map(t => { const r = triageFollowUp(t, hist, fx); return `<tr><td style="white-space:nowrap">${new Date(t.ts).toLocaleDateString('sv-SE')}</td>
+        <td style="font-size:12px;color:var(--text2)">${escHtml(t.filters || '–')}</td>
+        <td style="text-align:right">${pct(r.since.picks)} <span class="muted">(${r.since.n[0]})</span></td><td style="text-align:right">${pct(r.since.skipped)} <span class="muted">(${r.since.n[1]})</span></td>
+        <td style="text-align:right">${part(r.since)}</td>${TRACK_HORIZONS.map(([k]) => `<td style="text-align:right">${part(r.h[k])}</td>`).join('')}</tr>`; }).join('')}</tbody></table></div>
+      <div style="font-size:11px;color:var(--text3);margin-top:6px">Snittet sedan triagen, i kronor och utan utdelningar. Skillnad = valda minus bortvalda: plus betyder att triagen valde bättre än resten av listan.</div>`;
+  } catch(e) { el.textContent = 'Gick inte att räkna: ' + e.message; }
 }

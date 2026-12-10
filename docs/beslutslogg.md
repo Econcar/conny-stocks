@@ -9,6 +9,30 @@ Nyast först. Poster som ångrats stryks inte — de får en rad om vad som ersa
 
 ---
 
+### 2026-12-10 · Djupanalysen får sina jämförelser av appen, och uppföljningen räknas i kronor
+
+**Djupanalysen:** de historiska multiplarna räknas nu även när bolaget rapporterar i en annan valuta, med växelkursen
+vid varje bokslut (`shared/deep.js`). Appen räknar snittmultiplarna och kursen där dagens P/E, EV/EBITDA och FCF-yield
+skulle möta snittet. Modellen ska utgå från dem för ingångsnivån i stället för att räkna fram egna kursnivåer.
+Jämförelsebolagen hämtas ur screenern: de största i samma bransch bland dem som går att handla, med samma omräknade
+nyckeltal som triagen. Modellens egen kunskap om kollegor är kvar men ska märkas. Underlaget har också branschens
+råvara, nästa rapport och aktien mot en global indexfond i kronor. Utlåtandet har ingångsnivå och horisont, och de
+sparas i `ai_decisions`.
+
+**Uppföljningen** (`shared/track.js`) räknar varje utfall i kronor, även indexets. Jämförelseindex väljs efter vad
+papperet är: fonder mot världsindex eller sin marknad, guld mot guldpriset, räntefonder utan index. Tidigare valdes det
+på tickerns ändelse, och en global fond jämfördes med OMXS30. Ett äldre beslut får det nya indexet när vyn räknar.
+
+**Två nya uppföljningar:**
+- **CIO-råden per tillgångsslag** mot den svenska 3-månadersräntan, ur motorns sparade råd. Varje dags råd räknas för
+  sig. Det gör att ett råd som gällt länge väger tyngre, vilket är rätt eftersom det också styrt fler beslut. Långa
+  räntor följs inte upp: Yahoo har inget svenskt obligationsindex, och ett amerikanskt i kronor mäter mest dollarn.
+- **Triagen mot bolagen den valde bort**, ur bruttolistan som sparas med triagen. Det räknas bara på begäran, eftersom
+  det kräver kurser för upp till 150 bolag per triage.
+
+**Kostnad:** djupanalysen gör några fler anrop mot Yahoo (jämförelsebolagen, valutor, världsindex och råvaran). Utan
+de nya kolumnerna i `ai_decisions` sparas ingångsnivån bara i webbläsaren, och vyn säger till.
+
 ### 2026-12-08 · Appen räknar orderlistan och portföljens risk, och alla steg får samma marknadsdata
 
 **Orderlistan:** modellen anger en målvikt per innehav, och appen räknar antal, belopp, avgift och kassa
