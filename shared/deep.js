@@ -61,30 +61,33 @@ function deepHistory(ann, monthClose, trade, sharesNow, fxMonths) {
   });
 }
 
-// Dagens multiplar mot snittet i historiken, och kursen där dagens tal skulle möta snittet.
+// Dagens multiplar mot snittet och medianen i historiken, och kursen där dagens tal skulle möta dem. Medianen tål ett
+// enstaka udda år bättre (AstraZeneca 2022: P/E 63 mot 28–35 de andra åren).
 // now = { price (som noterad), pe, ev, mcap, ev_ebitda, fcf_yield_pct }: EV och börsvärde i handelsvalutan.
 // Ett snitt kräver minst två år. P/E och EV/EBITDA räknas bara på år med vinst, FCF-yield på alla år.
 function historyValuation(history, now) {
   const rows = history || [], n = now || {};
-  const avg = (key, positive) => {
-    const v = rows.map(r => r[key]).filter(x => x != null && isFinite(x) && (!positive || x > 0));
-    return v.length >= 2 ? { value: v.reduce((s, x) => s + x, 0) / v.length, years: v.length } : null;
+  const stat = (key, positive) => {
+    const v = rows.map(r => r[key]).filter(x => x != null && isFinite(x) && (!positive || x > 0)).sort((a, b) => a - b), h = v.length >> 1;
+    return v.length >= 2 ? { avg: v.reduce((s, x) => s + x, 0) / v.length, median: v.length % 2 ? v[h] : (v[h - 1] + v[h]) / 2, years: v.length } : null;
   };
-  const pe = avg('pe', true), ev = avg('ev_ebitda', true), fy = avg('fcf_yield_pct', false);
+  const pe = stat('pe', true), ev = stat('ev_ebitda', true), fy = stat('fcf_yield_pct', false);
   if (!pe && !ev && !fy) return null;
   const p = n.price;
-  const atPe = p > 0 && pe && n.pe > 0 ? p * pe.value / n.pe : null;
-  let atEv = null;
-  if (p > 0 && ev && n.ev_ebitda > 0 && n.ev != null && n.mcap > 0) {
-    const mcap = ev.value * (n.ev / n.ev_ebitda) - (n.ev - n.mcap); // EBITDA × snittmultipeln, minus nettoskulden
-    atEv = mcap > 0 ? p * mcap / n.mcap : null;
-  }
-  const atFy = p > 0 && fy && fy.value > 0 && n.fcf_yield_pct > 0 ? p * n.fcf_yield_pct / fy.value : null;
+  const atPe = m => p > 0 && m && n.pe > 0 ? p * m / n.pe : null;
+  const atEv = m => {
+    if (!(p > 0 && m && n.ev_ebitda > 0 && n.ev != null && n.mcap > 0)) return null;
+    const mcap = m * (n.ev / n.ev_ebitda) - (n.ev - n.mcap); // EBITDA × multipeln, minus nettoskulden
+    return mcap > 0 ? p * mcap / n.mcap : null;
+  };
+  const atFy = m => p > 0 && m > 0 && n.fcf_yield_pct > 0 ? p * n.fcf_yield_pct / m : null;
+  const at = k => ({ pe: dR(atPe(pe && pe[k]), 2), ev_ebitda: dR(atEv(ev && ev[k]), 2), fcf_yield: dR(atFy(fy && fy[k]), 2) });
+  const val = k => ({ pe: pe && dR(pe[k], 1), ev_ebitda: ev && dR(ev[k], 1), fcf_yield_pct: fy && dR(fy[k], 1) });
   return {
     years: Math.max(...[pe, ev, fy].filter(Boolean).map(x => x.years)),
-    average: { pe: pe && dR(pe.value, 1), ev_ebitda: ev && dR(ev.value, 1), fcf_yield_pct: fy && dR(fy.value, 1) },
+    average: val('avg'), median: val('median'),
     now: { pe: dR(n.pe, 1), ev_ebitda: dR(n.ev_ebitda, 1), fcf_yield_pct: dR(n.fcf_yield_pct, 1) },
-    price_at_average: { pe: dR(atPe, 2), ev_ebitda: dR(atEv, 2), fcf_yield: dR(atFy, 2) }
+    price_at_average: at('avg'), price_at_median: at('median')
   };
 }
 
@@ -131,11 +134,12 @@ function vsIndexFund(stock, index) {
 
 // Jämförelsebolag ur screenern: de största i samma bransch, i dollar, utan bolaget självt och utan samma bolag på en annan
 // börs. quotes = Yahoo-rader { symbol, shortName, longName, marketCap, currency, averageDailyVolume3Month }.
-// perUsd = { SEK: 10.3, GBP: 0.77, … }. Pence räknas om till pund.
+// perUsd = { SEK: 10.3, GBP: 0.77, … }. Börsvärdet är i huvudvalutan även när kursen är i pence. Namnen jämförs på de första
+// tio tecknen, eftersom Yahoo kortar och fyller ut dem olika på olika börser ('GE Aerospace                  R').
 function pickPeers(quotes, ticker, name, perUsd, max = 5) {
-  const norm = s => String(s || '').toLowerCase().replace(/\b(ab|publ|inc|corp(oration)?|ltd|plc|asa|oyj|sa|nv|ag|se|co|holdings?|group|class [ab]|ser\.? [ab]|ord|sh)\b/g, '').replace(/[^a-z0-9]/g, '').slice(0, 12);
-  const minor = { GBp: ['GBP', 100], GBX: ['GBP', 100], ZAc: ['ZAR', 100], ILA: ['ILS', 100] };
-  const usd = q => { const [c, d] = minor[q.currency] || [String(q.currency || '').toUpperCase(), 1], r = c === 'USD' ? 1 : (perUsd || {})[c]; return q.marketCap > 0 && r > 0 ? q.marketCap / d / r : null; };
+  const norm = s => String(s || '').toLowerCase().replace(/\b(ab|publ|inc|corp(oration)?|ltd|plc|asa|oyj|sa|nv|ag|se|co|holdings?|group|class [ab]|ser\.? [ab]|ord|sh)\b/g, '').replace(/[^a-z0-9]/g, '').slice(0, 10);
+  const minor = { GBp: 'GBP', GBX: 'GBP', ZAc: 'ZAR', ILA: 'ILS' };
+  const usd = q => { const c = minor[q.currency] || String(q.currency || '').toUpperCase(), r = c === 'USD' ? 1 : (perUsd || {})[c]; return q.marketCap > 0 && r > 0 ? q.marketCap / r : null; };
   const self = norm(name), best = new Map();
   for (const q of quotes || []) {
     const key = norm(q.longName || q.shortName || q.symbol), cap = usd(q);

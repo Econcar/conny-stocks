@@ -45,6 +45,9 @@ test('snittmultiplar och kursen vid snittet', () => {
   // P/E 30 mot snittet 15: halva kursen. EBITDA = 1 200 / 12 = 100, snittet 10 ger EV 1 000 och börsvärdet 1 000 − 200.
   const v = D.historyValuation(hist, { price: 300, pe: 30, ev: 1200, mcap: 1000, ev_ebitda: 12, fcf_yield_pct: 2.5 });
   assert.deepEqual([v.years, v.average, v.price_at_average], [2, { pe: 15, ev_ebitda: 10, fcf_yield_pct: 5 }, { pe: 150, ev_ebitda: 240, fcf_yield: 150 }]);
+  // Medianen: ett udda år drar snittet men inte medianen.
+  const odd = D.historyValuation([{ pe: 60 }, { pe: 30 }, { pe: 28 }, { pe: 32 }], { price: 100, pe: 25 });
+  assert.deepEqual([odd.average.pe, odd.median.pe, odd.price_at_average.pe, odd.price_at_median.pe], [37.5, 31, 150, 124]);
   // Förlustår räknas inte i P/E-snittet, och ett enda år är inget snitt.
   assert.equal(D.historyValuation([{ pe: 10 }, { pe: -5 }], { price: 1, pe: 10 }), null);
   assert.equal(D.historyValuation([{ pe: 10, fcf_yield_pct: -2 }, { pe: 20, fcf_yield_pct: 4 }], { price: 10, pe: 15, fcf_yield_pct: -1 }).price_at_average.fcf_yield, null);
@@ -69,8 +72,8 @@ test('aktien mot en global indexfond i kronor', () => {
 test('jämförelsebolagen: störst i dollar, utan bolaget självt och utan dubbelnoteringar', () => {
   const q = (symbol, longName, marketCap, currency, vol = 1) => ({ symbol, longName, marketCap, currency, averageDailyVolume3Month: vol });
   const quotes = [q('SAAB-B.ST', 'Saab AB', 380e9, 'SEK'), q('BA.L', 'BAE Systems plc', 62e9, 'GBp'), q('GE', 'GE Aerospace', 357e9, 'USD', 9e6),
-    q('GCP.DE', 'GE Aerospace', 327e9, 'EUR', 10), q('RHM.DE', 'Rheinmetall AG', 80e9, 'EUR'), q('X', 'Utan börsvärde', null, 'USD')];
+    q('GCP.DE', 'GE Aerospace                  R', 327e9, 'EUR', 10), q('RHM.DE', 'Rheinmetall AG', 80e9, 'EUR'), q('X', 'Utan börsvärde', null, 'USD')];
   const p = D.pickPeers(quotes, 'SAAB-B.ST', 'Saab AB (publ)', { SEK: 10, GBP: 0.8, EUR: 0.9 });
-  // GE 357, Rheinmetall 80 / 0,9 = 88,9 och BAE 620 miljoner pund / 0,8 = 0,8 miljarder dollar.
-  assert.deepEqual(p.map(x => [x.symbol, x.market_cap_usd_bn]), [['GE', 357], ['RHM.DE', 88.9], ['BA.L', 0.8]]);
+  // GE 357, Rheinmetall 80 / 0,9 = 88,9 och BAE 62 miljarder pund / 0,8 = 77,5. Börsvärdet är i pund, fast kursen är i pence.
+  assert.deepEqual(p.map(x => [x.symbol, x.market_cap_usd_bn]), [['GE', 357], ['RHM.DE', 88.9], ['BA.L', 77.5]]);
 });
