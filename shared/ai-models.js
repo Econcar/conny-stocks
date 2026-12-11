@@ -120,13 +120,15 @@ function aiRequestOptions(id, effort, { forcedTool } = {}) {
 
 // Högsta utdata per svar (platform.claude.com/docs/en/models/overview, kontrollerad 2026-12-07).
 const AI_MAX_OUTPUT = 128000;
-// Utrymmet för de långa analyserna (CIO, genomlysning, triage, djupanalys) – appen och motorn.
-const AI_LONG_OUTPUT = 32000;
+// Utrymmet för de långa analyserna (CIO, genomlysning, slutsteg, triage, djupanalys) – appen och motorn. Anthropics
+// rekommenderade startvärde. 2026-12-11 kapades genomlysningen på Opus 5.5 Hög vid 32 000, när underlaget hade vuxit med
+// fondkandidaterna, ISK-skatten och sparkontot. Alla anrop med det här taket strömmar.
+const AI_LONG_OUTPUT = 64000;
 
 // max_tokens är ett tak för tänkande + svar TILLSAMMANS – ge tänkande modeller luft så svaret inte
 // kapas. Ett kapat svar kostar lika mycket men saknar slutet, där de maskinläsbara blocken ligger.
 // base = utrymmet som räcker på de vanliga tankenivåerna. Extra hög och Max tänker mycket längre och
-// får det dubbla: 64 000 för de långa analyserna, som är Anthropics rekommenderade startvärde där.
+// får det dubbla, för de långa analyserna modellens högsta (128 000).
 // Taket kostar inget i sig, bara det som används debiteras.
 function aiMaxTokens(id, base, effort) {
   const m = aiModel(id);

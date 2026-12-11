@@ -141,7 +141,7 @@ test('CIO-analysen får samma utrymme som i appen, dubbelt på Max', async () =>
   setModelChoices(aiChoicesMerge([{ id: 'cio', model: 'claude-opus-5-5', effort: 'max' }]));
   await runCioAnalysis();
   assert.deepEqual(sentToClaude.map(b => [b.model, b.max_tokens]),
-    [['claude-sonnet-5', 32000], ['claude-sonnet-5-5', 32000], ['claude-opus-5-5', 64000]]);
+    [['claude-sonnet-5', 64000], ['claude-sonnet-5-5', 64000], ['claude-opus-5-5', 128000]]);
   assert.ok(sentToClaude.every(b => b.stream === true));
 });
 

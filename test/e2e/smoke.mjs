@@ -314,7 +314,7 @@ try {
         el('e2e-pf').remove(); el('triage-out').innerHTML = ''; resetDeepAnalysis(true); showCioDaily();
       }
     });
-    const cutText = label => new RegExp('kapades vid längdgränsen \\(64\\s000 tokens.*lägre tankenivå för ' + label + ' under AI-kostnader.*nu Opus 5\\.5, max');
+    const cutText = label => new RegExp('kapades vid längdgränsen \\(128\\s000 tokens.*lägre tankenivå för ' + label + ' under AI-kostnader.*nu Opus 5\\.5, max');
     const all = Object.entries(r).filter(([, v]) => v.usage !== undefined);
     assert(all.length === 12 && all.every(([, v]) => v.btn === false), 'en knapp hänger kvar: ' + JSON.stringify(all.map(([k, v]) => [k, v.btn])));
     const ctx = { cio: 'cio', triage: 'screener_triage', pm: 'portfolio_review', deep: 'deep_analysis' };
