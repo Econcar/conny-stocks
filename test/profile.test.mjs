@@ -5,7 +5,7 @@ import assert from 'node:assert';
 import { readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
-const { PROFILE_PARTS, readProfile, profileSummary, clientFrame, profileTargets } = require('../shared/profile.js');
+const { PROFILE_PARTS, ISK_TAX, readProfile, profileSummary, clientFrame, iskTaxText, profileTargets } = require('../shared/profile.js');
 const { ASSET_CLASSES } = require('../shared/holdings.js');
 const { cioAllocation } = require('../shared/cio.js');
 
@@ -39,10 +39,22 @@ test('klienten i systemprompten: bara steg som föreslår affärer får kronor',
   }
   assert.match(full, /Minsta affär: 4 000 kr\. Föreslå inga mindre/);
   assert.match(full, /Sparande: 2 500 kr i månaden utöver kassan\. Låt det samlas tills det räcker till en affär\./);
-  assert.match(full, /Skatt: på ISK .*\n- Avgifter: .*\n- Amerikanska fonder/);
+  assert.match(full, /Skatt: på ISK .*\n- ISK-skatten .*\n- Avgifter: .*\n- Amerikanska fonder/);
   assert.doesNotMatch(short, /\d kr|Skatt|Avgifter|Sparande|fonderna/);
   assert.match(clientFrame(change({ monthly_sek: '4000' }).profile, true), /Säg vad månadens sparande ska köpa\./);
   assert.match(clientFrame(change({ max_stock_pct: '7,5', funds: false }).profile, true), /En enskild aktie får vara högst 7,5 % av portföljen\.[\s\S]*Föreslå inga affärer i fonderna/);
+});
+
+test('ISK-skatten i siffror: årets och nästa års nivå, och räntor och kassa efter skatt', () => {
+  const dec = iskTaxText(new Date('2026-12-11')), mar = iskTaxText(new Date('2027-03-01')), late = iskTaxText(new Date('2030-06-01'));
+  assert.match(dec, /3,55 % för 2026 och 3,88 % för 2027, alltså 1,065 % respektive 1,164 % av kontots värde per år/);
+  assert.match(dec, /Fribeloppet är 300 000 kr .*Hur stort det sparandet är vet du inte\./);
+  assert.match(dec, /sparkonto med insättningsgaranti utanför ISK .*lägre än schablonräntan/);
+  assert.match(mar, /3,88 % för 2027, alltså 1,164 % av/);
+  assert.match(late, new RegExp(`för ${ISK_TAX[ISK_TAX.length - 1].year},`), 'efter tabellen: sista kända året med årtalet');
+  for (const s of [dec, mar, late]) assert.doesNotMatch(s, /null|undefined|NaN/);
+  assert.match(clientFrame(P, true, new Date('2026-12-11')), /- Skatt: på ISK .*\n- ISK-skatten är 30 % .*\n- Avgifter: /);
+  assert.doesNotMatch(clientFrame(P, false), /ISK-skatten|schablon/);
 });
 
 test('utan profil påstås inget om klienten, och testportföljer följer sitt eget mandat', () => {

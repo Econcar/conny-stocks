@@ -60,8 +60,8 @@ const profileSummary = p => [profileYears(p.years), `normalt ${profileNormal(p)}
 // Klienten som systemprompten beskriver den. who = profilen, null (inte ifylld) eller 'test' (en AI-fond eller
 // modellportfölj, som följer sitt eget mandat). trades = steget föreslår affärer och får därför också belopp, skatt
 // och avgifter. Triagen och djupanalysen får inga kronor.
-// Skatten är kontrollerad mot skatteverket.se/investeringssparkonto 2026-12-08, avgifterna står i shared/fees.js.
-function clientFrame(who, trades) {
+// Skatten är kontrollerad mot skatteverket.se/investeringssparkonto 2026-12-11, avgifterna står i shared/fees.js.
+function clientFrame(who, trades, now = new Date()) {
   const p = who && who !== 'test' ? who : null;
   const lines = !p ? [who === 'test' ? 'Portföljen i underlaget är en fiktiv testportfölj vid sidan av klientens sparande. Följ dess eget mandat.'
     : 'Klienten har inte fyllt i någon investerarprofil. Horisont, normalläge och risk är alltså okända.'] : [
@@ -76,11 +76,32 @@ function clientFrame(who, trades) {
     p.monthly_sek && `Sparande: ${profileKr(p.monthly_sek)} i månaden utöver kassan. ${p.monthly_sek < p.min_trade_sek ? 'Låt det samlas tills det räcker till en affär.'
       : 'Säg vad månadens sparande ska köpa.'} Ombalansera med köp före försäljningar när pengarna räcker.`);
   if (trades) lines.push('Skatt: på ISK beskattas inte vinster och förluster går inte att dra av, så skatt är aldrig ett skäl att sälja eller behålla. I stället tas en årlig skatt på det som ligger på kontot över ett fribelopp, även pengar, och på nya insättningar. Pengar som tas ut och sätts in igen räknas som en ny insättning.',
+    iskTaxText(now),
     'Avgifter: högst 0,25 % i courtage för aktier och börshandlade fonder, och 0,25 % i valutaväxling när de inte handlas i kronor. Vanliga fonder kostar inget att köpa och sälja.',
     'Amerikanska fonder och ETF:er (t.ex. SPY och QQQ) får inte säljas till privatpersoner i EU. Föreslå europeiskt noterade i stället.');
   return `DIN KLIENT: en svensk privatperson som räknar i kronor (SEK) och handlar via Avanza, främst
 på ISK (investeringssparkonto). Allt du föreslår ska gå att genomföra därifrån.
 ${lines.filter(Boolean).map(l => '- ' + l).join('\n')}`;
+}
+
+// ISK-skatten: 30 % av en schablonränta som är statslåneräntan den 30 november året före plus en procentenhet, minst
+// 1,25 %. Fribeloppet gäller det samlade sparandet på ISK, kapitalförsäkring och PEPP. Riksgälden fastställer räntan
+// i slutet av november: lägg då till nästa år här (skatteverket.se/investeringssparkonto).
+const ISK_TAX = [
+  { year: 2025, rate: 2.96, free: 150000 },
+  { year: 2026, rate: 3.55, free: 300000 },
+  { year: 2027, rate: 3.88, free: 300000 }
+];
+// Raden om räntor och kassa efter skatt. Årets nivå och nästa års när den är fastställd; efter tabellens sista år
+// används det året, med årtalet utskrivet. Ett sparkonto utanför ISK beskattas med 30 % av räntan, så det ger mer
+// än en räntefond på ISK så länge räntan är lägre än schablonräntan.
+function iskTaxText(now = new Date()) {
+  const y = now.getFullYear(), known = ISK_TAX.filter(t => t.year <= y), cur = known[known.length - 1] || ISK_TAX[0];
+  const next = ISK_TAX.find(t => t.year === cur.year + 1), pct = v => profileNum(+(v * 0.3).toFixed(3)), years = [cur, next].filter(Boolean);
+  return `ISK-skatten är 30 % av en schablonränta, ${years.map(t => `${profileNum(t.rate)} % för ${t.year}`).join(' och ')}, alltså ${years.map(t => `${pct(t.rate)} %`).join(' respektive ')} av kontots värde per år. ` +
+    `Fribeloppet är ${profileKr((next || cur).free)} för klientens samlade sparande på ISK och kapitalförsäkring. Hur stort det sparandet är vet du inte. ` +
+    `Bedöm därför räntor och kassa efter skatt: över fribeloppet ger räntefonder på ISK räntan minus skatten och fondavgiften. Ett sparkonto med insättningsgaranti utanför ISK beskattas med 30 % av räntan och ger därför mer så länge räntan är lägre än schablonräntan. ` +
+    `Säg det med siffror när du föreslår korta räntor eller en målnivå för kassan, och att det bara gäller sparande över fribeloppet. Pengar som ska ligga kvar på ISK, t.ex. inför köp, gör mer nytta i korta räntefonder än som kontanter, eftersom båda beskattas lika.`;
 }
 
 // Var varje del av portföljen ligger och var den ska ligga, i procent. Målet är normalläget flyttat åt det håll
@@ -106,5 +127,5 @@ function profileTargets(p, content, allocation) {
 }
 
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { PROFILE_PARTS, readProfile, profileSummary, clientFrame, profileTargets };
+  module.exports = { PROFILE_PARTS, ISK_TAX, readProfile, profileSummary, clientFrame, iskTaxText, profileTargets };
 }

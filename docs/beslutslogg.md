@@ -9,6 +9,18 @@ Nyast först. Poster som ångrats stryks inte — de får en rad om vad som ersa
 
 ---
 
+### 2026-12-11 · ISK-skatten i siffror, och räntor och kassa bedöms efter skatt
+
+Genomlysningen och slutsteget visste att ISK beskattas på värdet, men inte hur mycket, så en kort räntefond på ISK
+jämfördes med ett sparkonto som om ingen skatt fanns. Nu står årets och nästa års schablonränta, skatten i procent
+och fribeloppet i `clientFrame` (`ISK_TAX` och `iskTaxText` i `shared/profile.js`). Regeln: över fribeloppet ger en
+räntefond på ISK räntan minus skatten, och ett sparkonto utanför ISK ger mer så länge räntan är lägre än
+schablonräntan. AI:n vet inte hur stort ägarens samlade sparande är och ska säga att jämförelsen bara gäller det som
+ligger över fribeloppet. Det beloppet skickas med flit inte. **Kostnad:** tabellen måste få nästa år varje december,
+när Riksgälden har fastställt statslåneräntan. Glöms det bort används det senaste kända året, med årtalet utskrivet.
+
+---
+
 ### 2026-12-10 · Ett slutsteg väger ihop sälj och köp, och räntor och guld väljs bland riktiga papper
 
 **Slutsteget** (`js/final-step.js`, knappen ✦ Väg ihop köp och sälj i Min portfölj) körs efter djupanalyserna. Det får
