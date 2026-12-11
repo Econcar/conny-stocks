@@ -1,3 +1,3 @@
 // Skrivs av deploy.ps1 vid varje deploy - andra inte for hand. Visas i sidomenyn, och
 // init.js jamfor med servern for att visa "ny version finns".
-const APP_VERSION = { number: 198, date: "2026-12-11 08:58" };
+const APP_VERSION = { number: 199, date: "2026-12-11 10:54" };

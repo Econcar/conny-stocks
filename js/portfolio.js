@@ -1153,7 +1153,7 @@ function pmUserMessage(ctx) {
 Om underlaget:
 - Alla belopp är i SEK, redan omräknade av plattformen. weight_pct är andel av portföljens totala värde inklusive kassa.
 - asset_class_weights_pct, sector_weights_pct och currency_exposure_pct är också procent av allt, med fondernas innehåll inräknat: en global indexfond är aktier i flera sektorer och mest dollar. Tillgångsslagen heter som råden i cio_directive.allocation. Ställ dem mot varandra i avsnitt 2. Försvar och Halvledare syns bara för direktägda bolag, eftersom fonderna redovisar dem under Industri och Teknik. Valutan "okänd" är börshandlade fonder, vars länder plattformen inte har.
-- Korta räntor är korta räntefonder och likviditetsfonder. Räkna dem som likviditet tillsammans med kassan när du bedömer målnivån för kassan.${ctx.fund_candidates ? '\n' + FUND_NOTE : ''}
+- Korta räntor är korta räntefonder och likviditetsfonder. Räkna dem som likviditet tillsammans med kassan när du bedömer målnivån för kassan.${ctx.fund_candidates ? '\n' + FUND_NOTE : ''}${ctx.savings_rates ? '\n' + SAVINGS_NOTE : ''}
 - largest_companies är de bolag portföljen äger mest av, direkt och via fondernas största innehav. Använd det i avsnitt 3. direct_companies är hur många bolag som ägs direkt.${targets ? `
 - allocation_targets har plattformen räknat ut ur klientens profil: var varje del ligger (now_pct), normalläget (normal_pct) och var den ska ligga (target_pct), vilket är ${targets[0].cio_advice ? 'normalläget flyttat åt det håll CIO-direktivet råder (cio_advice)' : 'hela spannet som profilen tillåter'}. Sätt inga egna mål utanför target_pct. Målnivån för kassan ska rymmas i Räntor och kassa. move_sek är det minsta som behöver köpas (+) eller säljas (−) för att komma inom målet, och 0 betyder att fördelningen inte kräver någon affär.
 - too_small_to_trade = innehavet är värt mindre än klientens minsta affär. Räkna upp dem du inte vill öka på en enda rad i avsnitt 1.` : ctx.portfolio.mandate ? '' : `
@@ -1214,11 +1214,11 @@ async function runPortfolioReview(kind, fundId) {
     hist = fund ? await fetchSparkSeries(holdings.map(h => h.ticker), '5y') : pfHistory;
     const portfolio = fund ? pmFundStructure(fund, holdings) : pmPortfolioStructure();
     // Fondkandidaterna bara till Min portfölj, och inte när profilen säger att råden inte får gälla fonder.
-    const [market, r, fc] = await Promise.all([marketBlock(), pmRisk(portfolio, holdings, cash, hist), fund || (profile && profile.funds === false) ? null : loadFundCandidates()]), targets = fund ? null : pmTargets(portfolio, cio);
+    const [market, r, fc, sr] = await Promise.all([marketBlock(), pmRisk(portfolio, holdings, cash, hist), fund || (profile && profile.funds === false) ? null : loadFundCandidates(), fund ? null : loadSavingsRates()]), targets = fund ? null : pmTargets(portfolio, cio);
     risk = r.risk; funds = fc ? fc.list : [];
     ctx = { as_of: new Date().toISOString().slice(0, 10), ...(targets ? { allocation_targets: targets } : {}), ...(profile && profile.monthly_sek ? { monthly_savings_pct: pmR(profile.monthly_sek / portfolio.total_value_sek * 100) } : {}),
             portfolio: { ...portfolio, holdings: portfolio.holdings.map(({ shares, price_sek, ...h }) => h) }, // antalen räknar appen på
-            portfolio_risk: r.brief, cio_directive: cio, market, ...(fc ? { fund_candidates: fundBrief(fc) } : {}), screener_capabilities: screenerCapabilities() };
+            portfolio_risk: r.brief, cio_directive: cio, market, ...(fc ? { fund_candidates: fundBrief(fc) } : {}), ...(sr ? { savings_rates: sr } : {}), screener_capabilities: screenerCapabilities() };
   } catch(e) {
     const out = getOut();
     if(live() && out) out.innerHTML = `<div class="error-msg" style="margin:0">Kunde inte samla underlaget: ${escHtml(e.message)}</div>`;

@@ -177,8 +177,8 @@ try {
         const triage = Object.fromEntries(Object.keys(F).map(s => [s, { ev: row(s).ev_ebitda, fcf: row(s).fcf_yield_pct, note: row(s).currency_note || null }]));
         const callsForAll = fxCalls;
         currentStockMeta = { fund: funds['AZN.ST'] };
+        const aiText = stockFundamentalsText(); // före await: aktiesidans laddning av ett annat bolag kan skriva över currentStockMeta under tiden
         const deep = (await buildDeepAnalysisContext('AZN.ST', 'AstraZeneca')).company;
-        const aiText = stockFundamentalsText();
         renderFundamentals(funds['AZN.ST'], 'SEK');
         const card = document.getElementById('d-fundamentals').textContent;
         renderFundamentals(funds['TSCO.L'], 'GBp');
@@ -918,11 +918,12 @@ try {
         // Paket H. Fondkandidaterna: en riktig räntefond köps för ett belopp, och ett guldcertifikat får sin ticker.
         const FUNDS = [{ asset_class: 'Korta räntor', name: 'AMF Räntefond Kort', id: '2802', kind: 'fond', ticker: null, fee_pct: 0.1, risk_1_to_7: 1, owners_at_avanza: 29356 },
           { asset_class: 'Guld', name: 'Xetra-Gold ETC', id: '1077331', kind: 'börshandlad', ticker: '4GLD.DE', fee_pct: null, owners_at_avanza: 11798, currency: 'EUR' }];
-        const realFunds = loadFundCandidates, realLocal = aiDecisionsLocal, realAll = aiDecisionsAll; loadFundCandidates = async () => ({ at: Date.now(), list: FUNDS });
+        const realFunds = loadFundCandidates, realSavings = loadSavingsRates, realLocal = aiDecisionsLocal, realAll = aiDecisionsAll; loadFundCandidates = async () => ({ at: Date.now(), list: FUNDS });
+        loadSavingsRates = async () => ({ avanza_savings_account_pct: 1.55, se_tbill_3m_pct: 2.2, riksbank_policy_rate_pct: 2 });
         PRICE['DYR.ST'] = [200, 'SEK']; PRICE['4GLD.DE'] = [110, 'EUR']; getFxRates = async () => ({ SEK: 1, USD: 10, EUR: 11 });
         try {
           answer = reply([{ ticker: null, name: 'amf räntefond kort', action: 'KÖP', target_pct: 10 }]); await runPortfolioReview('portfolio');
-          out.fundReview = [saved[0].answer.replace(/\s/g, ' '), JSON.stringify(data().fund_candidates), /fund_candidates är riktiga fonder/.test(user())]; logged.splice(0);
+          out.fundReview = [saved[0].answer.replace(/\s/g, ' '), JSON.stringify(data().fund_candidates), /fund_candidates är riktiga fonder/.test(user()), JSON.stringify(data().savings_rates), /savings_rates: avanza_savings_account_pct är räntan på Avanzas eget sparkonto/.test(user())]; logged.splice(0);
           // Slutsteget stannar utan genomlysning och utan djupanalyser, innan något AI-anrop.
           const calls = () => req; req = null; aiAnalyses = []; reviewCache = {}; aiDecisionsLocal = [];
           await runFinalStep(); out.noReview = [text('#pf-final-out'), calls()];
@@ -938,9 +939,9 @@ try {
           await runFinalStep();
           const f = data();
           out.final = { sys: req.system, user: user(), review: f.first_review.decisions.length, cands: f.candidates.map(c => [c.ticker, c.can_buy_now, c.why_not || '', c.sector, c.owned_weight_pct].join(':')).join(' '),
-            funds: f.fund_candidates.map(x => x.name + (x.id ? '!' : '')).join(), cio: Object.keys(f.cio_directive).join(), title: saved[0].title, saved: saved[0].answer.replace(/\s/g, ' '),
+            funds: f.fund_candidates.map(x => x.name + (x.id ? '!' : '')).join(), savings: JSON.stringify(f.savings_rates), cio: Object.keys(f.cio_directive).join(), title: saved[0].title, saved: saved[0].answer.replace(/\s/g, ' '),
             rows: saved[0].answer.split('\n').filter(l => /^\| /.test(l)).map(l => l.replace(/\s/g, ' ')), logged: logged.splice(0).map(x => x.ticker + ' ' + x.action + ' ' + x.kind).join(), shown: text('#pf-final-out') };
-        } finally { loadFundCandidates = realFunds; aiDecisionsLocal = realLocal; aiDecisionsAll = realAll; aiAnalyses = []; reviewCache = {}; getFxRates = async () => ({ SEK: 1, USD: 10 }); }
+        } finally { loadFundCandidates = realFunds; loadSavingsRates = realSavings; aiDecisionsLocal = realLocal; aiDecisionsAll = realAll; aiAnalyses = []; reviewCache = {}; getFxRates = async () => ({ SEK: 1, USD: 10 }); }
         // Utan målvikter: ingen lista, och det sägs. Utan historik: modellen ska inte uppskatta risken själv.
         answer = reply(null); noHistory = true; riskMarket = null; pfHistory = {}; await runPortfolioReview('portfolio'); out.none = [/Orderlista/.test(saved[0].answer), text('#pf-review-out'), data().portfolio_risk, user()]; await renderPortfolioRisk(); out.noCard = text('#pf-risk'); noHistory = false;
 
@@ -994,10 +995,10 @@ try {
     // 87 000 kr och 3 000 i sparande: 9 000 till räntefonden. Aktierna 77 000 är 86 % efteråt, räntor och kassa 13 000 är 14 %.
     assert(/\| Kort svensk räntefond \| \*\*KÖP\*\* \| 0 → 10 % \| Välj fond \| 9 000 kr \| 0 kr \|/.test(r.rate) && /\*\*Fördelningen efteråt:\*\* Aktier 86 % \(mål 50–70 %\) · Räntor och kassa 14 % \(mål 30–50 %\)/.test(r.rate), 'räntefonden: ' + r.rate.slice(0, 2400));
     // Paket H. Fondkandidaterna i genomlysningen, utan Avanzas id.
-    assert(/\| AMF Räntefond Kort \| \*\*KÖP\*\* \| 0 → 10 % \| Köp andelar \| 9 000 kr \| 0 kr \|/.test(r.fundReview[0]) && !/"id"/.test(r.fundReview[1]) && /"ticker":"4GLD\.DE"/.test(r.fundReview[1]) && r.fundReview[2], 'fondkandidaterna i genomlysningen: ' + JSON.stringify(r.fundReview).slice(0, 1500));
+    assert(/\| AMF Räntefond Kort \| \*\*KÖP\*\* \| 0 → 10 % \| Köp andelar \| 9 000 kr \| 0 kr \|/.test(r.fundReview[0]) && !/"id"/.test(r.fundReview[1]) && /"ticker":"4GLD\.DE"/.test(r.fundReview[1]) && r.fundReview[2] && r.fundReview[3] === '{"avanza_savings_account_pct":1.55,"se_tbill_3m_pct":2.2,"riksbank_policy_rate_pct":2}' && r.fundReview[4], 'fondkandidaterna och sparkontot i genomlysningen: ' + JSON.stringify(r.fundReview).slice(0, 1500));
     assert(/Kör ✦ Kör Portföljgenomlysning först/.test(r.noReview[0]) && r.noReview[1] === null && /Inga djupanalyser de senaste 45 dagarna/.test(r.noDeep[0]) && r.noDeep[1] === null, 'slutsteget utan underlag: ' + JSON.stringify([r.noReview, r.noDeep]));
     const fs = r.final, frow = n => fs.rows.find(l => l.includes(n)) || '';
-    assert(/slutsteget före handel/.test(fs.sys) && /DIN KLIENT/.test(fs.sys) && /Minsta affär: 4 000 kr/.test(fs.sys) && /first_review är genomlysningen från/.test(fs.user) && /can_buy_now har plattformen räknat fram/.test(fs.user) && /fund_candidates är riktiga fonder/.test(fs.user), 'slutstegets prompt: ' + fs.user.slice(0, 1500));
+    assert(/slutsteget före handel/.test(fs.sys) && /DIN KLIENT/.test(fs.sys) && /Minsta affär: 4 000 kr/.test(fs.sys) && /first_review är genomlysningen från/.test(fs.user) && /can_buy_now har plattformen räknat fram/.test(fs.user) && /fund_candidates är riktiga fonder/.test(fs.user) && /savings_rates: .*sparkontot ger 70 % av sin ränta/.test(fs.user) && /"avanza_savings_account_pct":1\.55/.test(fs.savings), 'slutstegets prompt: ' + fs.user.slice(0, 1500));
     assert(fs.review === 7 && fs.cands === 'DYR.ST:false:kursen är över ingångsnivån:Industri:0 NY.ST:true::Industri:0' && fs.funds === 'AMF Räntefond Kort,Xetra-Gold ETC' && fs.cio === 'source,date,age_days' && fs.title === 'Slutsteg · Min portfölj', 'slutstegets underlag: ' + JSON.stringify(fs).slice(0, 1500));
     assert(/\| Sälj 120 av 300 \| 12 000 kr/.test(frow('(A.ST)')) && /\| \*\*KÖP\*\* \| 0 → 8,1 % \| Köp 22 st \| 7 326 kr/.test(frow('NY.ST')) && /\| Köp andelar \| 5 400 kr \| 0 kr/.test(frow('AMF Räntefond Kort')) && /^\| Xetra-Gold ETC \(4GLD\.DE\) \| \*\*KÖP\*\* \| 0 → 5,4 % \| Köp 4 st \| 4 840 kr \| 24 kr \(Mini\)/.test(frow('4GLD.DE')), 'slutstegets köp: ' + fs.rows.join('\n'));
     assert(/Struken: kursen är över djupanalysens ingångsnivå/.test(frow('DYR.ST')) && /Struken: ingen djupanalys med Köp/.test(frow('HITTEPÅ')) && /Struken: ingen djupanalys med Köp/.test(frow('Hälsovård via screenern')) && !/GML/.test(fs.saved), 'slutstegets strukna: ' + fs.rows.join('\n'));

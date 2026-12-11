@@ -19,6 +19,11 @@ schablonräntan. AI:n vet inte hur stort ägarens samlade sparande är och ska s
 ligger över fribeloppet. Det beloppet skickas med flit inte. **Kostnad:** tabellen måste få nästa år varje december,
 när Riksgälden har fastställt statslåneräntan. Glöms det bort används det senaste kända året, med årtalet utskrivet.
 
+Samma dag fick genomlysningen och slutsteget `savings_rates`: räntan på Avanzas eget sparkonto (öppet anrop
+`/_api/interest/interests/sparkonto`, effektiv ränta), statsskuldväxlar på tre månader och styrräntan. Sparkonto+ hos
+samarbetsbankerna avvecklas och är inte med, och räntan på kontanter på ISK finns inte i Avanzas öppna data. Sparkontot
+kan inte stå i orderlistan, så AI:n ska skriva i texten när det ger mer efter skatt än en kort räntefond på ISK.
+
 ---
 
 ### 2026-12-10 · Ett slutsteg väger ihop sälj och köp, och räntor och guld väljs bland riktiga papper
