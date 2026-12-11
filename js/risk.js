@@ -34,9 +34,9 @@ async function renderPortfolioRisk() {
   const el = document.getElementById('pf-risk');
   if(!el) return;
   el.innerHTML = '<span class="muted" style="font-size:12px">Räknar risken på fem års kurser…</span>';
-  const holdings = pmHoldings(), r = await holdingsRisk(holdings, portfolioCash, pfHistory).catch(() => null);
+  const holdings = pmHoldings(), r = await holdingsRisk(holdings, pfCash(), pfHistory).catch(() => null);
   if(!r) { el.innerHTML = '<span class="muted" style="font-size:12px">Risken gick inte att räkna, eftersom kurshistoriken inte gick att hämta. Försök igen om en stund.</span>'; return; }
-  const total = holdings.reduce((s, h) => s + (h.value_sek || 0), 0) + portfolioCash, d = r.drawdowns[0], w = r.world;
+  const total = holdings.reduce((s, h) => s + (h.value_sek || 0), 0) + pfCash(), d = r.drawdowns[0], w = r.world;
   const tile = (label, value, note) => `<div><div class="cio-note">${label}</div><div style="font-weight:600">${value}</div><div class="cio-note">${note}</div></div>`;
   const most = holdings.map(h => ({ name: h.name, share: (r.holdings[h.ticker] || {}).risk_share_pct, weight: (h.value_sek || 0) / total * 100 })).filter(x => x.share >= 1).sort((a, b) => b.share - a.share).slice(0, 4);
   el.innerHTML = `<div style="font-weight:600;margin-bottom:8px">Risk <span class="muted" style="font-weight:400;font-size:12px">· dagens innehav i kronor, räknat bakåt till ${riskMonth(r.from)}</span></div>

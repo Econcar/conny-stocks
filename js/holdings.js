@@ -37,7 +37,7 @@ const directCompanies = holdings => new Set(holdings.filter(h => h.content && h.
 
 // ── Rutan i Min portfölj: innehållet mot CIO-råden och profilens mål ──
 async function renderPortfolioContent() {
-  const el = document.getElementById('pf-content'), c = holdingsContent(pmHoldings(), portfolioCash);
+  const el = document.getElementById('pf-content'), c = holdingsContent(pmHoldings(), pfCash());
   if(!el || !c) return;
   const cio = await latestCioDirective(), advice = new Map(cioAdvice(cio && cio.allocation)), known = Object.values(CIO_CLASSES);
   const pct = v => fmtSekNum(v, v < 10 ? 1 : 0) + ' %', nice = v => v[0] + v.slice(1).toLowerCase();
@@ -91,7 +91,7 @@ async function aiPortfolio(reviewTitle, cio) {
   try {
     const fund = reviewedFund(reviewTitle);
     if(!fund) { await syncPortfolio(); if(portfolio.length && (!pfEnriched.length || Date.now() - pfPricedAt > 15 * 60 * 1000)) await pricePortfolio(false); }
-    const holdings = fund ? await pmFundHoldings(fund) : portfolio.length ? pmHoldings() : [], content = holdingsContent(holdings, fund ? fund.cashSek : portfolioCash);
+    const holdings = fund ? await pmFundHoldings(fund) : portfolio.length ? pmHoldings() : [], content = holdingsContent(holdings, fund ? fund.cashSek : pfCash());
     if(!holdings.length || !content) return null;
     const review = await latestReview(fund ? reviewTitle : PM_TITLE_PORTFOLIO), day = ts => new Date(ts).toLocaleDateString('sv-SE'), imported = !fund && portfolioMeta().imported_at;
     const weight = h => h.value_sek != null ? pmR(h.value_sek / content.total * 100) : null;

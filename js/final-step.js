@@ -62,7 +62,7 @@ Om underlaget:
 - candidates är bolagen som djupanalyserats de senaste ${FINAL_DEEP_DAYS} dagarna, det senaste utlåtandet per bolag: verdict, när (analysed, age_days), kursen då (price_then) och nu (price_now) i bolagets egen valuta, ingångsnivån (entry_price) och hur långt kursen ligger från den (price_vs_entry_pct), horisonten i månader och djupanalysens motivering (note). sector är bolagets sektor och owned_weight_pct hur stor del av portföljen det redan är. can_buy_now har plattformen räknat fram: Köp där kursen inte är över ingångsnivån, och Avvakta där kursen har nått den. why_not säger varför inte. Plattformen stryker köp av andra nya bolag. Bygger du på ett utlåtande som är mer än en månad gammalt: säg det.${ctx.fund_candidates ? '\n' + FUND_NOTE : '\n- Fondkandidater saknas, eftersom profilen säger att råden bara får gälla aktierna eller för att Avanza inte svarade. Föreslå inga fondköp.'}${ctx.savings_rates ? '\n' + SAVINGS_NOTE : ''}
 - cio_directive är CIO-analysens råd per tillgångsslag (allocation). allocation_targets har redan räknat in dem.${cioHeldText(ctx.cio_directive, 'Låt det inte ensamt motivera en affär.')}
 - ${ctx.portfolio_risk ? 'portfolio_risk är portföljens risk räknad på dagens innehav: de största nedgångarna, svängningarna och vad ett fall på 30 % i världsindex väntas kosta. risk_share_pct på ett innehav är dess andel av portföljens svängningar. Använd det när du väger storleken på köpen.' : 'Portföljens historiska risk gick inte att räkna den här gången.'}
-- imported_at = när innehaven senast importerades från Avanza, cash_updated_at = när kassan senast angavs. Är något av dem okänt eller mer än en månad gammalt: säg i avsnitt 1 att antal och kassa ska stämmas av före handel.
+- imported_at = när innehaven senast importerades från Avanza, cash_updated_at = när kassan senast angavs. Är något av dem okänt eller mer än en månad gammalt: säg i avsnitt 1 att antal och kassa ska stämmas av före handel.${'savings_account_sek' in ctx.portfolio ? '\n' + SPARKONTO_NOTE : ''}
 - Skriv alltid bolagets namn i klartext tillsammans med tickern, t.ex. "Saab (SAAB-B.ST)".
 - Plattformen räknar antal, belopp, avgift och kassa ur dina målvikter och visar dem i en orderlista före din text. Skriv därför viktändringen i varje affär ("från 4 % till 2 %"), men inga antal och inga belopp.
 - Pengarna ska räcka: målvikterna, det som behålls och kassan ska tillsammans bli 100 %.${ctx.monthly_savings_pct ? ` Månadens sparande är inräknat och motsvarar ${fmtSekNum(ctx.monthly_savings_pct, 1)} % av portföljen.` : ''}
@@ -99,7 +99,7 @@ async function runFinalStep() {
     if(Date.now() - pfPricedAt > 15 * 60 * 1000) await pricePortfolio(true); // orderlistan ska räknas på färska kurser
     holdings = pmHoldings(); pricedAt = pfPricedAt; hist = pfHistory;
     const portfolio = pmPortfolioStructure();
-    const [q, info, fc, r, sr] = await Promise.all([fetchQuotesChunked(deep), fetchHoldingInfo(deep), profile.funds === false ? null : loadFundCandidates(), pmRisk(portfolio, holdings, portfolioCash, hist), loadSavingsRates()]);
+    const [q, info, fc, r, sr] = await Promise.all([fetchQuotesChunked(deep), fetchHoldingInfo(deep), profile.funds === false ? null : loadFundCandidates(), pmRisk(portfolio, holdings, pfCash(), hist), loadSavingsRates()]);
     const c = deepCandidates(all, q, { days: FINAL_DEEP_DAYS });
     risk = r.risk; funds = fc ? fc.list : []; vetted = c.vetted;
     const weight = new Map(portfolio.holdings.map(h => [String(h.ticker).toUpperCase(), h.weight_pct]));
@@ -120,7 +120,7 @@ async function runFinalStep() {
   if(result.error) return setBtn(false, '↻ Försök igen');
 
   const decs = parseTagJson(result.text, 'decisions');
-  const orders = Array.isArray(decs) ? await Promise.race([reviewOrders(decs, { holdings, cash: portfolioCash, profile, cio, risk, hist, pricedAt, funds, vetted }), new Promise(r => setTimeout(r, 20000))]).catch(e => { console.warn('orderlistan:', e.message); }) : null;
+  const orders = Array.isArray(decs) ? await Promise.race([reviewOrders(decs, { holdings, cash: pfCash(), sparkonto: portfolioSparkonto, profile, cio, risk, hist, pricedAt, funds, vetted }), new Promise(r => setTimeout(r, 20000))]).catch(e => { console.warn('orderlistan:', e.message); }) : null;
   const text = orders ? `${orders}\n\n${result.text}` : result.text;
   const basis = [cio ? `${cio.source} (${cio.date})` : 'ingen CIO-analys', profileBasis(), `genomlysningen ${ctx.first_review.date}`, `${ctx.candidates.length} djupanalyser`,
     ctx.portfolio.imported_at ? 'innehav importerade ' + ctx.portfolio.imported_at : 'innehav med okänt importdatum'].join(', ');

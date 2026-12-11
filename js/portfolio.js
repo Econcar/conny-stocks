@@ -19,6 +19,7 @@ function savePortfolioLocal(){ try{ localStorage.setItem('portfolio', JSON.strin
 
 // Kassa och importuppgifter – sparas lokalt och i molnet (user-settings.js, nyckeln 'portfolio'):
 //   cash, cash_at   likvida medel och när de angavs
+//   sparkonto, sparkonto_at   pengar på Avanzas sparkonto, utanför ISK, och när de angavs
 //   imported_at     när innehaven senast importerades från Avanza
 //   mv              { ticker: kr } Avanzas marknadsvärden vid importen (molntabellen portfolio saknar dem)
 //   gav_sek         { ticker: kr } anskaffningskursen i kronor, med köptillfällets valutakurs (kolumnen GAV (SEK))
@@ -34,6 +35,15 @@ let portfolioCash = portfolioMeta().cash || 0; // läggs till i totalvärdet
 function setCash(v){
   const n = pfNum(v); portfolioCash = n != null ? n : 0;
   setPortfolioMeta({ cash: portfolioCash, cash_at: new Date().toISOString() });
+  renderPortfolio();
+}
+// Sparkontot ligger utanför ISK men är en del av sparandet: det ingår i totalen och i likviderna (pfCash), och hålls isär
+// från kassan på investeringskontot i genomlysningens underlag och i orderlistan.
+let portfolioSparkonto = portfolioMeta().sparkonto || 0;
+const pfCash = () => portfolioCash + portfolioSparkonto;
+function setSparkonto(v){
+  const n = pfNum(v); portfolioSparkonto = n != null ? n : 0;
+  setPortfolioMeta({ sparkonto: portfolioSparkonto, sparkonto_at: new Date().toISOString() });
   renderPortfolio();
 }
 
@@ -597,8 +607,9 @@ async function renderPortfolio(){
   const totalGain = totalCostSek > 0 ? ((totalSek - totalCostSek)/totalCostSek)*100 : null;
   view.innerHTML = `
     <div style="display:flex;gap:14px;flex-wrap:wrap;margin-bottom:14px">
-      <div class="kpi-card"><div class="kpi-label">Totalt värde${partial ? ' (delvis)' : ''}</div><div class="kpi-value">${fmtSekNum(totalSek + portfolioCash,0)} kr</div>${portfolioCash ? `<div class="kpi-sub muted">varav värdepapper ${fmtSekNum(totalSek,0)} kr</div>` : ''}</div>
+      <div class="kpi-card"><div class="kpi-label">Totalt värde${partial ? ' (delvis)' : ''}</div><div class="kpi-value">${fmtSekNum(totalSek + pfCash(),0)} kr</div>${pfCash() ? `<div class="kpi-sub muted">varav värdepapper ${fmtSekNum(totalSek,0)} kr</div>` : ''}</div>
       <div class="kpi-card"><div class="kpi-label">Likvida medel</div><input type="text" value="${portfolioCash ? fmtSekNum(portfolioCash,0) : ''}" placeholder="0" onchange="setCash(this.value)" style="width:120px;background:var(--surface2);border:1px solid var(--border2);border-radius:6px;color:var(--text);padding:6px 8px;font-family:var(--mono);font-size:18px;font-weight:600"></div>
+      <div class="kpi-card" title="Pengar på Avanzas sparkonto, utanför ISK. Räknas in i portföljen och i räntor och kassa."><div class="kpi-label">Sparkonto utanför ISK</div><input type="text" id="pf-sparkonto" value="${portfolioSparkonto ? fmtSekNum(portfolioSparkonto,0) : ''}" placeholder="0" onchange="setSparkonto(this.value)" style="width:120px;background:var(--surface2);border:1px solid var(--border2);border-radius:6px;color:var(--text);padding:6px 8px;font-family:var(--mono);font-size:18px;font-weight:600"></div>
       ${hasMv ? `<div class="kpi-card"><div class="kpi-label">Avanza-värde (import)</div><div class="kpi-value">${fmtSekNum(totalMv,0)} kr</div></div>` : ''}
       ${totalGain != null ? `<div class="kpi-card"><div class="kpi-label">Utveckling vs GAV</div><div class="kpi-value" style="color:${totalGain>=0?'var(--green)':'var(--red)'}">${fmtSekPct(totalGain)}</div></div>` : ''}
       <div class="kpi-card"><div class="kpi-label">Antal innehav</div><div class="kpi-value">${portfolio.length}</div></div>
@@ -655,6 +666,7 @@ function pfDatesHtml(){
   const date = iso => `<b style="color:${daysAgo(iso) > PF_OLD_DAYS ? 'var(--amber)' : 'var(--text2)'}">${new Date(iso).toLocaleDateString('sv-SE', { day:'numeric', month:'short', year:'numeric' })}</b> (${agoText(iso)})`;
   const parts = [m.imported_at ? 'Innehaven importerades ' + date(m.imported_at) : 'Importdatum saknas. Det sparas nästa gång du importerar innehaven'];
   if(m.cash_at) parts.push('kassan angavs ' + date(m.cash_at));
+  if(m.sparkonto && m.sparkonto_at) parts.push('sparkontot angavs ' + date(m.sparkonto_at));
   const note = settingsCloudNote('Kassan och datumen');
   return parts.join(' · ') + '.' + (note ? ' ' + escHtml(note) : '');
 }
@@ -756,7 +768,7 @@ async function renderPortfolioChart(){
       if(rate == null) continue;
       sum += price * h.qty * rate;
     }
-    return sum + (portfolioCash || 0);
+    return sum + pfCash();
   });
 
   const base = values.find(v => v != null), last = values[values.length - 1];
@@ -765,7 +777,7 @@ async function renderPortfolioChart(){
     changeEl.innerHTML = `<span style="color:${pct>=0?'var(--green)':'var(--red)'}">${fmtSekPct(pct)}</span> <span class="muted">i perioden</span>`;
   }
   const dropped = tickers.length - withData.length;
-  if(note) note.textContent = `Rekonstruerat utifrån dina nuvarande innehav (${withData.length} bolag${dropped?`, ${dropped} utan historik`:''})${portfolioCash?' + likvida medel':''} – historiska köp/sälj ingår inte. Källa: Yahoo Finance.`;
+  if(note) note.textContent = `Rekonstruerat utifrån dina nuvarande innehav (${withData.length} bolag${dropped?`, ${dropped} utan historik`:''})${pfCash()?' + likvida medel':''} – historiska köp/sälj ingår inte. Källa: Yahoo Finance.`;
 
   // Procent-läge: rebasera mot första punkten (= 0 %). Annars kronvärde.
   const pctMode = portfolioChartMode === 'pct';
@@ -1052,9 +1064,10 @@ function screenerCapabilities() {
 // Innehav → portföljstruktur med vikter (inkl. kassa) och fördelning per tillgångsslag, sektor och valuta, där
 // fonderna räknas efter sitt innehåll (shared/holdings.js).
 // checks = portföljens importkontroll (portfolioMeta) – innehav med osäkra siffror pekas ut för modellen.
-function pmStructure(holdings, cashSek, checks = {}) {
+// sparkonto = pengar på sparkontot utanför ISK: med i totalen och i Likvider, men inte i cash_sek.
+function pmStructure(holdings, cashSek, checks = {}, sparkonto = 0) {
   const secSek = holdings.reduce((s, h) => s + (h.value_sek || 0), 0);
-  const total = secSek + (cashSek || 0), c = holdingsContent(holdings, cashSek);
+  const total = secSek + (cashSek || 0) + sparkonto, c = holdingsContent(holdings, (cashSek || 0) + sparkonto);
   const pct = v => total ? pmR(v / total * 100) : null;
   const label = h => `${h.name} (${h.ticker})`;
   const doubts = { missing_price: holdings.filter(h => h.value_sek == null).map(label),
@@ -1067,7 +1080,8 @@ function pmStructure(holdings, cashSek, checks = {}) {
   return {
     ...(Object.values(doubts).some(l => l.length) ? { data_quality: Object.fromEntries(Object.entries(doubts).filter(([, l]) => l.length)) } : {}),
     total_value_sek: Math.round(total), securities_value_sek: Math.round(secSek),
-    cash_sek: Math.round(cashSek || 0), cash_pct: pct(cashSek || 0), direct_companies: directCompanies(holdings),
+    cash_sek: Math.round(cashSek || 0), cash_pct: pct(cashSek || 0),
+    ...(sparkonto ? { savings_account_sek: Math.round(sparkonto), savings_account_pct: pct(sparkonto) } : {}), direct_companies: directCompanies(holdings),
     ...(c ? { asset_class_weights_pct: c.classes, sector_weights_pct: c.sectors, currency_exposure_pct: c.currencies, largest_companies: largestCompanies(c) } : {}),
     holdings: holdings.map(({ content, isin, long_name, rate, ...h }) => ({ ...h, ...about(content), weight_pct: h.value_sek != null ? pct(h.value_sek) : null,
       value_sek: h.value_sek != null ? Math.round(h.value_sek) : null }))
@@ -1089,14 +1103,18 @@ function pmPortfolioStructure() {
   const pl = pfEnriched.reduce((s, e) => s + (e.plSek != null ? e.plSek : 0), 0);
   const meta = portfolioMeta(), day = iso => iso ? new Date(iso).toLocaleDateString('sv-SE') : null;
   return { name: 'Min portfölj (Avanza)', imported_at: day(meta.imported_at), cash_updated_at: day(meta.cash_at),
-    ...pmStructure(pmHoldings(), portfolioCash, meta.checks || {}),
+    ...(portfolioSparkonto ? { savings_account_updated_at: day(meta.sparkonto_at) } : {}),
+    ...pmStructure(pmHoldings(), portfolioCash, meta.checks || {}, portfolioSparkonto),
     total_return_vs_cost_pct: cost > 0 ? pmR(pl / cost * 100) : null };
 }
+
+// Om sparkontot, i genomlysningens och slutstegets användarmeddelande.
+const SPARKONTO_NOTE = `- savings_account_sek och savings_account_pct är pengar på Avanzas sparkonto, utanför ISK (savings_account_updated_at = när beloppet angavs). De ingår i total_value_sek och i Likvider bland asset_class_weights_pct, men inte i cash_sek, som är kassan på investeringskontot. Räkna sparkontot till räntor och kassa. Att flytta pengar från sparkontot till ISK kostar inget men räknas som en insättning och beskattas. Plattformen räknar kassan efter affärerna med båda och säger i orderlistan hur mycket som behöver flyttas från sparkontot.`;
 
 // Profilens mål mot portföljen. Bara genomlysningen får dem i kronor: move_sek är det minsta som behöver köpas (+)
 // eller säljas (−) för att komma inom målet. Innehav och skillnader under minsta affären märks som för små.
 function pmTargets(portfolio, cio) {
-  const p = investorProfile(), min = (p && p.min_trade_sek) || 0, targets = profileTargets(p, holdingsContent(pmHoldings(), portfolioCash), cio && cio.allocation);
+  const p = investorProfile(), min = (p && p.min_trade_sek) || 0, targets = profileTargets(p, holdingsContent(pmHoldings(), pfCash()), cio && cio.allocation);
   for(const h of portfolio.holdings) if(h.value_sek != null && h.value_sek < min) h.too_small_to_trade = true;
   return targets && targets.map(({ gap_pp, ...t }) => {
     const sek = gap_pp / 100 * portfolio.total_value_sek;
@@ -1163,7 +1181,7 @@ Om underlaget:
 - market är dagens marknadsdata, samma som CIO-analysen bygger på. risk_and_credit i den är riskbarometern.
 ${CIO_SERIES_NOTES}
 - ${ctx.portfolio_risk ? 'portfolio_risk har plattformen räknat på dagens innehav och vikter, bakåt i kronor från history_from: de största nedgångarna (world_pct = världsindex under samma tid, recovered null = inte inhämtad), sämsta månaden, svängningarna per år (volatility_pct), känsligheten mot världsindex (beta_world) och vad ett fall på 30 % i världsindex, som våren 2020, väntas kosta. Använd de siffrorna i avsnitt 3 när du svarar på hur stort värdetapp portföljen riskerar, och uppskatta inga egna. risk_share_pct på ett innehav är dess andel av portföljens svängningar. Är den mycket större än weight_pct är det där risken sitter.'
-    : 'Portföljens historiska risk gick inte att räkna den här gången. Skriv det i avsnitt 3 i stället för att uppskatta ett värdetapp.'}${ctx.portfolio.mandate ? '\n- mandate är fondens förvaltningsmandat (ägarens instruktioner). Håll åtgärderna inom mandatet eller motivera uttryckligen varför det bör ändras.' : ''}${'imported_at' in ctx.portfolio ? '\n- imported_at = när innehaven senast importerades från Avanza, cash_updated_at = när kassan senast angavs (null = okänt). Är något av dem okänt eller mer än en månad gammalt: säg i avsnitt 1 att antal och kassa ska stämmas av före handel.' : ''}${ctx.portfolio.data_quality ? '\n- data_quality räknar upp innehav med osäkra siffror. missing_price: kursen saknas, så innehavet ingår inte i vikterna. value_deviated_at_import: vårt värde avvek mer än 10 % från Avanzas vid importen, troligen för att tickern pekar på fel börs eller valuta. Dra inga slutsatser av de innehavens siffror och föreslå ingen affär i dem. Skriv i avsnitt 1 att de behöver kontrolleras. unclassified: det går inte att se vad innehavet innehåller, så gissa inte och föreslå ingen affär på en gissning. estimated_split: blandfonder där fördelningen mellan aktier och räntor är uppskattad.' : ''}
+    : 'Portföljens historiska risk gick inte att räkna den här gången. Skriv det i avsnitt 3 i stället för att uppskatta ett värdetapp.'}${ctx.portfolio.mandate ? '\n- mandate är fondens förvaltningsmandat (ägarens instruktioner). Håll åtgärderna inom mandatet eller motivera uttryckligen varför det bör ändras.' : ''}${'imported_at' in ctx.portfolio ? '\n- imported_at = när innehaven senast importerades från Avanza, cash_updated_at = när kassan senast angavs (null = okänt). Är något av dem okänt eller mer än en månad gammalt: säg i avsnitt 1 att antal och kassa ska stämmas av före handel.' : ''}${'savings_account_sek' in ctx.portfolio ? '\n' + SPARKONTO_NOTE : ''}${ctx.portfolio.data_quality ? '\n- data_quality räknar upp innehav med osäkra siffror. missing_price: kursen saknas, så innehavet ingår inte i vikterna. value_deviated_at_import: vårt värde avvek mer än 10 % från Avanzas vid importen, troligen för att tickern pekar på fel börs eller valuta. Dra inga slutsatser av de innehavens siffror och föreslå ingen affär i dem. Skriv i avsnitt 1 att de behöver kontrolleras. unclassified: det går inte att se vad innehavet innehåller, så gissa inte och föreslå ingen affär på en gissning. estimated_split: blandfonder där fördelningen mellan aktier och räntor är uppskattad.' : ''}
 - screener_capabilities beskriver vad plattformens Aktiescreener faktiskt kan. Använd i screener_config bara länder ur countries och sektorer ur sectors, stavade exakt så (texten efter sektorn säger vad den omfattar). Läs limits innan du sätter trösklar. Filter den saknar, t.ex. FCF-marginal, kan du nämna i avsnitt 5 som något att kontrollera per bolag i Aktiedetalj (Institutionell djupanalys).
 - null eller saknade fält betyder att datan inte gick att hämta. Hitta inte på siffror för dem.
 - När du anger målnivå för kassan: säg konkret var kassan ska ligga för en svensk sparare – t.ex. sparkonto med statlig insättningsgaranti, en kort räntefond eller statsskuldväxlar – och ungefär vilken ränta det ger i SEK utifrån den korta svenska räntan (riskfree_sek_3m_pct) och Riksbankens styrränta (riksbank_policy_rate_pct), före och efter skatt enligt raden om ISK-skatten under DIN KLIENT. Amerikanska T-bill-räntor gäller bara den som håller USD och tar valutarisk – säg det i så fall uttryckligen.
@@ -1206,7 +1224,7 @@ async function runPortfolioReview(kind, fundId) {
 
   status('Samlar underlag: innehav, fem års kurser och marknadsdata…');
   let ctx, holdings, risk, hist, pricedAt, funds;
-  const profile = fund ? null : investorProfile(), cash = fund ? fund.cashSek || 0 : portfolioCash;
+  const profile = fund ? null : investorProfile(), cash = fund ? fund.cashSek || 0 : pfCash(), sparkonto = fund ? 0 : portfolioSparkonto;
   try {
     if(!fund && Date.now() - pfPricedAt > 15 * 60 * 1000) await pricePortfolio(true); // orderlistan ska räknas på färska kurser
     holdings = fund ? await pmFundHoldings(fund) : pmHoldings();
@@ -1238,7 +1256,7 @@ async function runPortfolioReview(kind, fundId) {
   const ts = Date.now();
   // Målvikterna blir en orderlista. Den ligger först i texten och sparas med den.
   const decs = parseTagJson(result.text, 'decisions');
-  const orders = Array.isArray(decs) ? await Promise.race([reviewOrders(decs, { holdings, cash, profile, cio, risk, hist, pricedAt, funds }), new Promise(r => setTimeout(r, 20000))]).catch(e => { console.warn('orderlistan:', e.message); }) : null;
+  const orders = Array.isArray(decs) ? await Promise.race([reviewOrders(decs, { holdings, cash, sparkonto, profile, cio, risk, hist, pricedAt, funds }), new Promise(r => setTimeout(r, 20000))]).catch(e => { console.warn('orderlistan:', e.message); }) : null;
   const text = orders ? `${orders}\n\n${result.text}` : result.text;
   const basis = [cio ? `${cio.source} (${cio.date})` : 'ingen CIO-analys', fund ? null : profileBasis(),
     kind === 'fund' ? null : ctx.portfolio.imported_at ? 'innehav importerade ' + ctx.portfolio.imported_at : 'innehav med okänt importdatum'].filter(Boolean).join(', ');

@@ -83,7 +83,7 @@ async function chatBuildContext(force) {
       .sort((a, b) => (b.impact_score || 0) - (a.impact_score || 0)).slice(0, 40)
       .map(s => ({ date: chatDay(s.published_at), tickers: s.tickers, sentiment: s.sentiment, impact: s.impact_score, summary: chatCut(s.summary, 300) })),
     my_portfolio: pfEnriched.length ? pmPortfolioStructure()
-      : { name: 'Min portfölj (Avanza)', note: 'ej prissatt – öppna Min portfölj för aktuella värden', cash_sek: portfolioCash,
+      : { name: 'Min portfölj (Avanza)', note: 'ej prissatt – öppna Min portfölj för aktuella värden', cash_sek: portfolioCash, ...(portfolioSparkonto ? { savings_account_sek: portfolioSparkonto } : {}),
           holdings: portfolio.map(h => ({ ticker: h.ticker, name: h.name || h.ticker, shares: h.qty, gav: h.gav })) },
     my_investor_profile: investorProfile() ? { summary: profileSummary(investorProfile()), goal: investorProfile().goal || null } : null,
     ai_funds_and_model_portfolios: aiFunds.map(f => {

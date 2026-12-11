@@ -19,7 +19,8 @@ async function freshHoldings(tickers) {
 // decisions = modellens poster, holdings ur pmHoldings eller pmFundHoldings. profile = null för AI-fonder och modellportföljer.
 // funds = fondkandidaterna (js/funds.js), vetted = slutstegets prövning av nya bolag (orderPlan i shared/orders.js).
 // → orderlistan som Markdown. Den sparas med genomlysningen, eftersom kurserna är andra i morgon.
-async function reviewOrders(decisions, { holdings, cash, profile, cio, risk, hist, pricedAt, funds = [], vetted = null }) {
+// cash = alla likvida medel, sparkonto = den del av dem som ligger på sparkontot utanför ISK.
+async function reviewOrders(decisions, { holdings, cash, sparkonto = 0, profile, cio, risk, hist, pricedAt, funds = [], vetted = null }) {
   const list = orderDecisions(decisions.filter(d => d && typeof d === 'object').map(d => ({ ...d, action: normAction(d.action), target_pct: d.target_pct == null ? null : parseFloat(String(d.target_pct).replace(',', '.')) })).filter(d => d.action), funds), minTrade = (profile && profile.min_trade_sek) || 0, savings = (profile && profile.monthly_sek) || 0;
   const own = new Set(holdings.map(h => h.ticker.toUpperCase())), news = [...new Set(list.filter(d => d.ticker && /KÖP|ÖKA/.test(d.action)).map(d => String(d.ticker).trim().toUpperCase()).filter(t => !own.has(t)))];
   const fresh = await freshHoldings(news);
@@ -36,12 +37,12 @@ async function reviewOrders(decisions, { holdings, cash, profile, cio, risk, his
   const left = Math.max(0, plan.cash.after), content = holdingsContent(after, left), targets = profileTargets(profile, content, cio && cio.allocation);
   const riskAfter = risk && plan.rows.some(r => r.side) ? await holdingsRisk(after, left, hist).catch(() => null) : null;
   const cap = profile && profile.max_stock_pct, over = cap ? after.filter(h => h.content && h.content.kind === 'aktie' && h.value_sek / plan.total_after * 100 > cap).map(h => h.name) : [];
-  return orderText({ plan, minTrade, targets, profile, companies: directCompanies(after), over, risk, riskAfter, pricedAt });
+  return orderText({ plan, minTrade, targets, profile, companies: directCompanies(after), over, risk, riskAfter, pricedAt, sparkonto });
 }
 
 // Fast mellanslag, så att enheten inte hamnar ensam på nästa rad.
 const orderNum = v => fmtSekNum(v, v > 0 && v < 10 ? 1 : 0), orderPct = v => orderNum(v) + '\u00a0%', orderKr = v => fmtSekNum(v, 0).replace(/^-/, '−') + '\u00a0kr';
-function orderText({ plan, minTrade, targets, profile, companies, over, risk, riskAfter, pricedAt }) {
+function orderText({ plan, minTrade, targets, profile, companies, over, risk, riskAfter, pricedAt, sparkonto = 0 }) {
   const cell = s => String(s || '').replace(/\s+/g, ' ').replace(/\|/g, '/').trim(), n = v => fmtSekNum(v, Number.isInteger(v) ? 0 : 2);
   const order = r => r.later ? r.known ? 'Köp andelar' : r.fund ? 'Välj fond' : 'Välj bolag i screenern' : r.fund ? r.side === 'buy' ? 'Köp andelar' : r.all ? 'Sälj alla andelar' : 'Sälj andelar' : r.side === 'buy' ? `Köp ${n(r.shares)} st` : r.all ? `Sälj alla ${n(r.shares)}` : `Sälj ${n(r.shares)} av ${n(r.held)}`;
   const why = { small: r => minTrade && r.amount < minTrade ? `Struken: ${orderKr(r.amount)} är under din minsta affär` : 'Struken: räcker inte till en aktie', direction: () => 'Struken: målvikten går åt fel håll', target: () => 'Struken: målvikt saknas',
@@ -51,10 +52,13 @@ function orderText({ plan, minTrade, targets, profile, companies, over, risk, ri
     r.side ? order(r) : r.skipped ? why[r.skipped](r) : '–'} | ${r.side ? orderKr(r.amount) : '–'} | ${r.side ? orderKr(r.fee) + (r.courtage ? ` (${r.courtage})` : '') : '–'} | ${r.skipped === 'unnamed' ? '_AI:n nämnde inte innehavet_' : cell(r.note)} |`);
   const m = plan.cash, trades = plan.rows.filter(r => r.side), sell = trades.filter(r => r.side === 'sell'), buy = trades.filter(r => r.side === 'buy');
   const parts = (targets || []).filter(t => t.target_pct), rest = sell.filter(r => r.value_after > 0 && r.value_after < minTrade);
-  const sum = [orderKr(m.before), m.savings && `+ månadens sparande ${orderKr(m.savings)}`, trades.length && `+ sålt ${orderKr(m.sold)} − köpt ${orderKr(m.bought)} − avgifter ${orderKr(m.fees)}`].filter(Boolean);
+  // Räcker inte kassan på kontot till köpen tas resten från sparkontot.
+  const move = sparkonto > 0 ? Math.min(sparkonto, Math.max(0, sparkonto - m.after)) : 0, onSaving = sparkonto - move;
+  const sum = [sparkonto ? `${orderKr(m.before - sparkonto)} på kontot + ${orderKr(sparkonto)} på sparkontot` : orderKr(m.before), m.savings && `+ månadens sparande ${orderKr(m.savings)}`, trades.length && `+ sålt ${orderKr(m.sold)} − köpt ${orderKr(m.bought)} − avgifter ${orderKr(m.fees)}`].filter(Boolean);
 
   const checks = [
     m.after < 0 && `Köpen kostar ${orderKr(-m.after)} mer än det finns pengar till.`,
+    move > 0 && `Flytta ${orderKr(Math.ceil(move / 100) * 100)} från sparkontot till ISK före köpen. Det räknas som en insättning och beskattas med ISK-skatten.`,
     ...parts.filter(t => t.gap_pp).map(t => `${t.part} blir ${orderPct(t.now_pct)}, ${t.gap_pp < 0 ? 'över' : 'under'} målet ${t.target_pct.join('–')} % i din profil.`),
     profile && companies < profile.min_companies && `Du äger ${companies} bolag direkt efter affärerna, färre än dina ${profile.min_companies}.`,
     over.length && `Över ditt tak på ${fmtSekNum(profile.max_stock_pct, 0)} % för en enskild aktie: ${over.join(', ')}.`,
@@ -65,7 +69,7 @@ function orderText({ plan, minTrade, targets, profile, companies, over, risk, ri
   return ['### Orderlista',
     `_Antal, belopp och avgifter är räknade av appen på kurserna ${new Date(pricedAt).toLocaleString('sv-SE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}. Stäm av dem i Avanza före handel._`,
     ['| Innehav | Åtgärd | Vikt | Order | Belopp | Avgift | Varför |', '|---|---|---|---|---|---|---|', ...rows].join('\n'),
-    [`**Kassan:** ${sum.length > 1 ? sum.join(' ') + ' = ' : ''}**${orderKr(m.after)}**, ${orderPct(Math.max(0, m.after) / plan.total_after * 100)} av portföljen.`,
+    [`**Kassan:** ${sum.length > 1 ? sum.join(' ') + ' = ' : ''}**${orderKr(m.after)}**, ${orderPct(Math.max(0, m.after) / plan.total_after * 100)} av portföljen${sparkonto && m.after > 0 ? `, varav ${orderKr(onSaving)} på sparkontot` : ''}.`,
       parts.length && `**Fördelningen efteråt:** ${parts.map(t => `${t.part} ${orderPct(t.now_pct)} (mål ${t.target_pct.join('–')} %)`).join(' · ')}.`,
       riskAfter && `**Risken efteråt:** största nedgången de senaste fem åren ${riskAfter.drawdowns[0] ? riskText(riskAfter.drawdowns[0].pct) : 'under 5 %'} (nu ${risk.drawdowns[0] ? riskText(risk.drawdowns[0].pct) : 'under 5 %'}), och ${riskText(riskShock(riskAfter))} om världsindex faller ${RISK_SHOCK} % (nu ${riskText(riskShock(risk))}).`
     ].filter(Boolean).join('\n\n'),

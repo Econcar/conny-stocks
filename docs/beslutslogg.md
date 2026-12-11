@@ -24,6 +24,12 @@ Samma dag fick genomlysningen och slutsteget `savings_rates`: räntan på Avanza
 samarbetsbankerna avvecklas och är inte med, och räntan på kontanter på ISK finns inte i Avanzas öppna data. Sparkontot
 kan inte stå i orderlistan, så AI:n ska skriva i texten när det ger mer efter skatt än en kort räntefond på ISK.
 
+Ägaren räknar pengarna på sparkontot som en del av sparandet, inte som en buffert vid sidan av. Min portfölj fick därför
+fältet **Sparkonto utanför ISK** (`sparkonto` i inställningen `portfolio`). Det ingår i totalen, i Likvider, i risken och i
+fördelningen mot profilen (`pfCash()`), men hålls isär från kassan på kontot i underlaget (`savings_account_sek`) och i
+orderlistan, som säger hur mycket som ska flyttas från sparkontot när kassan på kontot inte räcker till köpen. Avanza har
+inget öppet gränssnitt för saldot, så beloppet skrivs in för hand.
+
 ---
 
 ### 2026-12-10 · Ett slutsteg väger ihop sälj och köp, och räntor och guld väljs bland riktiga papper

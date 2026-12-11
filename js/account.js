@@ -105,7 +105,7 @@ function initAuth() {
     renderCioCard(true);    // din senaste CIO-körning kan ligga i molnet
     if(currentUser) {
       syncUserSettings().then(() => { // kassa, importdatum och CIO-val kan vara ändrade på en annan enhet
-        portfolioCash = portfolioMeta().cash || 0;
+        portfolioCash = portfolioMeta().cash || 0; portfolioSparkonto = portfolioMeta().sparkonto || 0;
         if(currentSection === 'portfolio') renderPortfolio(); else { renderCioPicks(); renderPortfolioUse(); }
       });
       syncWatchlistFromCloud();
