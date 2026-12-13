@@ -1368,9 +1368,9 @@ try {
     const r = await evaluate(`
       localStorage.removeItem('ai_decisions'); aiDecisionsLocal = [];
       const parsed = parseTagJson('text <decisions>[{"ticker":"VOLV-B.ST","action":"MINSKA EXPONERING"}]</decisions>', 'decisions');
-      const n = await recordDecisions('triage', 'test', [{ ticker: 'VOLV-B.ST', name: 'Volvo B', action: 'KANDIDAT', note: 'test' },
+      const n = await recordDecisions('deep_analysis', 'test', [{ ticker: 'VOLV-B.ST', name: 'Volvo B', action: 'KÖP', note: 'test' },
                                                          { ticker: 'PAHITTAD-XYZ.ST', action: 'KÖP' }]);
-      const dup = await recordDecisions('triage', 'test igen', [{ ticker: 'VOLV-B.ST', action: 'KANDIDAT' }]);
+      const dup = await recordDecisions('deep_analysis', 'test igen', [{ ticker: 'VOLV-B.ST', action: 'KÖP' }]);
       // Datera om beslutet 100 dagar bakåt (med kurs/index från då okända) – 1 och 3 mån ska då vara klara, 6 mån väntar.
       const d = aiDecisionsLocal[0];
       d.created_at = new Date(Date.now() - 100 * 86400000).toISOString(); d.bench_price = null;
@@ -1427,10 +1427,10 @@ try {
     assert(r.hidden, '<decision>-blocket syns i texten');
     assert(r.dup === 0, `samma beslut inom ett dygn loggades igen (${r.dup})`);
     const [, , bolag, action, , , , , m1, m3, m6] = r.cells;
-    assert(bolag.includes('VOLV-B.ST') && action === 'KANDIDAT', 'raden saknas i vyn: ' + r.cells.join(' | '));
+    assert(bolag.includes('VOLV-B.ST') && action === 'KÖP', 'raden saknas i vyn: ' + r.cells.join(' | '));
     assert(/%/.test(m1) && /%/.test(m3) && /^om \d+ d$/.test(m6), `horisonter fel: ${m1} / ${m3} / ${m6}`);
-    assert(r.csv.length === 2 && r.csv[0].startsWith('\uFEFFDatum;Källa;Bolag') && /;VOLV-B\.ST;KANDIDAT;\d+,\d\d;/.test(r.csv[1])
-      && /;väntar \d{4}-\d\d-\d\d;;;;test$/.test(r.csv[1]), 'CSV-exporten fel: ' + r.csv.join(' / '));
+    assert(r.csv.length === 2 && r.csv[0].startsWith('\uFEFFDatum;Källa;Bolag') && /;VOLV-B\.ST;KÖP;\d+,\d\d;/.test(r.csv[1])
+      && /;väntar \d{4}-\d\d-\d\d;;;;;;;test$/.test(r.csv[1]), 'CSV-exporten fel: ' + r.csv.join(' / '));
     const p = r.period;
     assert(p.n === 1 && p.label === 'Period 1' && p.snapRows === 1 && p.snapN === 1 && p.m1done === 1 && /^ai-traffsakerhet-period-1-.*\.csv$/.test(p.dl),
       'perioden sparades fel: ' + JSON.stringify(p));
