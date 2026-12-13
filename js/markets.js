@@ -76,8 +76,8 @@ let currentRiskPeriod = '3mo';
 const RISK_RANGE = { '1mo':'1mo', '3mo':'3mo', '6mo':'6mo', '1y':'1y', '2y':'2y', '5y':'5y', '10y':'10y', 'max':'max' };
 const RISK_PLABEL = { '1mo':'1M', '3mo':'3M', '6mo':'6M', '1y':'1Å', '2y':'2Å', '5y':'5Å', '10y':'10Å', 'max':'Max' };
 // Kortens upplösning per period (grafen har sin egen karta i loadRiskChart).
-// Yahoo degraderar ändå till månad vid range=max, så vi ber om det direkt.
-const RISK_INTERVAL = { '10y':'1wk', 'max':'1mo' };
+// Veckodata från 5 år, så att korta VIX-spikar inte jämnas ut av månadsstängningar.
+const RISK_INTERVAL = { '5y':'1wk', '10y':'1wk', 'max':'1wk' };
 
 // Kompakt, klickbart indikatorkort. Klick väljer indikator för den stora grafen.
 function riskCard(def, d) {
@@ -117,7 +117,7 @@ async function setRiskPeriod(el, period) {
 // Stor graf över vald indikator, med valbar tidsaxel.
 async function loadRiskChart(sym, period) {
   const rangeMap = {'1mo':'1mo','3mo':'3mo','6mo':'6mo','1y':'1y','2y':'2y','5y':'5y','10y':'10y','max':'max'};
-  const intervalMap = {'1mo':'1d','3mo':'1d','6mo':'1d','1y':'1wk','2y':'1wk','5y':'1mo','10y':'1mo','max':'1mo'};
+  const intervalMap = {'1mo':'1d','3mo':'1d','6mo':'1d','1y':'1wk','2y':'1wk','5y':'1wk','10y':'1wk','max':'1wk'};
   try {
     const data = await fetchYahoo(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym)}?interval=${intervalMap[period]}&range=${rangeMap[period]}`);
     const r = data.chart.result[0];
