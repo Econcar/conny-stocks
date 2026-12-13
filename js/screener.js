@@ -266,8 +266,16 @@ const screenerParams = (offset, size) => screenerQuery(activeFilters(), { offset
 // Vilka filter som gäller (utan sida/sortering) – AI-triagens kort stängs när de ändras.
 const screenerFilterKey = () => JSON.stringify([[...activeRegions].sort(), [...activeSectors].sort(), numFilters]);
 
+// Växelkurser per dollar till kolumnerna Fwd P/E och P/B (quoteMultiples), hämtas före raderna byggs. null = inte hämtade än:
+// då visas inga omräknade tal för bolag med annan rapportvaluta.
+let screenerFx = null;
+async function loadScreenerFx() { try { screenerFx = (await fundFxRates()) || screenerFx; } catch(e) {} }
+
 // En rad i tabellen ur en Yahoo-quote (/api/screener). Delas av sidan och AI-triagens val.
 function screenerRow(q) {
+  // Yahoos Fwd P/E och P/B är fel för bolag som rapporterar i en annan valuta, och P/B hundra gånger för högt i London.
+  const trade = normPriceCurrency(q.currency), mixed = q.financialCurrency && trade.ccy && q.financialCurrency !== trade.ccy;
+  const mult = quoteMultiples(q, trade, mixed ? screenerFx : null);
   // q.region är opålitlig (= query-regionen, ofta "US"). q.market = "se_market" ger rätt land.
   // Med flera valda marknader går det inte att gissa land ur filtret – då får
   // q.market avgöra ensam (den är rätt) och flaggan falla tillbaka på tickern.
@@ -285,8 +293,8 @@ function screenerRow(q) {
     ar52: q.fiftyTwoWeekChangePercent != null ? +q.fiftyTwoWeekChangePercent.toFixed(1) : null,
     volym: q.regularMarketVolume != null ? q.regularMarketVolume : null,
     pe: q.trailingPE != null ? +q.trailingPE.toFixed(1) : null,
-    fpe: q.forwardPE != null ? +q.forwardPE.toFixed(1) : null,
-    pb: q.priceToBook != null ? +q.priceToBook.toFixed(1) : null,
+    fpe: mult.forwardPe != null ? +mult.forwardPe.toFixed(1) : null,
+    pb: mult.pb != null ? +mult.pb.toFixed(1) : null,
     eps: q.epsTrailingTwelveMonths != null ? +q.epsTrailingTwelveMonths.toFixed(2) : null,
     rating: q.averageAnalystRating || null,
     // trailingAnnualDividendYield delar utdelningen i rapportvalutan med kursen i handelsvalutan – Nordea
@@ -318,6 +326,7 @@ async function loadScreener() {
     const result = await fetchScreener(screenerParams(screenerPage * SCREENER_SIZE, SCREENER_SIZE));
     screenerTotal = result.total || 0;
     screenerFilterInfo = result.tradableFilter || null;
+    await loadScreenerFx();
     screenerResults = (result.quotes || []).map(screenerRow);
     paintScreener();
     if(triageState) renderTriageCards(); // korten visar ev. nya djupanalyser sedan sist
@@ -721,7 +730,7 @@ function quoteFromSummary(symbol, res) {
     trailingPE: raw(sd.trailingPE), forwardPE: first(raw(sd.forwardPE), raw(ks.forwardPE)), priceToBook: raw(ks.priceToBook),
     epsTrailingTwelveMonths: raw(ks.trailingEps), epsForward: raw(ks.forwardEps),
     trailingAnnualDividendYield: raw(sd.trailingAnnualDividendYield), dividendYield: pct(sd.dividendYield),
-    marketCap: first(raw(pr.marketCap), raw(sd.marketCap)), financialCurrency: fd.financialCurrency || null,
+    marketCap: first(raw(pr.marketCap), raw(sd.marketCap)), financialCurrency: fd.financialCurrency || null, returnOnEquity: pct(fd.returnOnEquity),
     averageAnalystRating: rec != null ? `${rec.toFixed(1)} - ${YAHOO_REC[fd.recommendationKey] || ''}` : null };
 }
 
@@ -736,6 +745,7 @@ async function showLastTriage() {
     if(!saved) { out.innerHTML = '<div class="info-msg">Ingen sparad AI-triage hittades. Kör en triage först – den sparas i Sparade analyser.</div>'; return; }
     memoStatus(out, `Hämtar dagens kurser och nyckeltal för ${saved.picks.length} bolag…`);
     const got = {}, reports = await nextReports(saved.picks.map(p => p.ticker));
+    await loadScreenerFx();
     for(let i = 0; i < saved.picks.length; i += 8) {
       await Promise.all(saved.picks.slice(i, i + 8).map(async p => {
         const f = await fetchFundamentals(p.ticker);
@@ -826,6 +836,7 @@ async function runTriage() {
   idle('↻ Kör ny AI-triage');
   if(!live()) return;
   const quoteBy = new Map(grossRes.quotes.map(q => [q.symbol, q]));
+  await loadScreenerFx();
   triageState = { key, picks, grossCount: gross.length, filters: filterText, cio, costMeta, note: notes.join('\n'), reviewTitle,
     rows: picks.filter(p => quoteBy.has(p.ticker)).map(p => screenerRow(quoteBy.get(p.ticker))) };
   triageOnly = false;

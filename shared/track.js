@@ -6,6 +6,7 @@
 // räknas från samma dags stängning. fx = { SEK: serie i kronor per dollar, EUR: euro per dollar, … }.
 
 const TRACK_HORIZONS = [['1m', 30, '1 mån'], ['3m', 91, '3 mån'], ['6m', 182, '6 mån']];
+const TRACK_MONTH_DAYS = 365.25 / 12; // djupanalysens horisont anges i månader
 const TRACK_BENCH_CCY = { '^OMX': 'SEK', '^OMXC25': 'DKK', '^OMXH25': 'EUR', 'OBX.OL': 'NOK', '^GSPTSE': 'CAD', '^STOXX50E': 'EUR', '^GSPC': 'USD',
   ACWI: 'USD', EEM: 'USD', 'GC=F': 'USD', 'SI=F': 'USD' };
 const TRACK_MINOR = { GBp: 'GBP', GBX: 'GBP', ZAc: 'ZAR', ILA: 'ILS', ZAX: 'ZAR' };
@@ -58,8 +59,9 @@ function decisionBenchmark(ticker, info = {}) {
 
 // Utfall per beslut i kronor: utveckling sedan beslutet, mot index och vid 1/3/6 mån när de nåtts. "Mot index" = papperets
 // utveckling minus indexets, båda i kronor. Träff = rätt riktning mot index. Indexets nivå vid beslutet används bara om
-// beslutet sparades med samma index som gäller nu.
-// d = { ticker, name, currency, price, created_at, direction, benchmark, bench_price }, hist = { symbol: serie }.
+// beslutet sparades med samma index som gäller nu. Har beslutet en egen horisont (djupanalysens horizon_months) räknas det
+// också där, i out.own: { months, pending, due } före och { months, excess, hit } efter.
+// d = { ticker, name, currency, price, created_at, direction, benchmark, bench_price, horizon_months }, hist = { symbol: serie }.
 function decisionOutcome(d, hist, fx, now = Date.now()) {
   const bench = decisionBenchmark(d.ticker, d), s = hist[d.ticker], b = bench ? hist[bench] : null;
   const ccy = trackCcy(d.currency) || (s && s.ccy), bccy = TRACK_BENCH_CCY[bench] || (b && b.ccy);
@@ -68,13 +70,16 @@ function decisionOutcome(d, hist, fx, now = Date.now()) {
   const braw = bench === d.benchmark && d.bench_price != null ? d.bench_price : trackAt(b, t0), b0 = braw != null && br0 != null ? braw * br0 : null;
   const sinceStock = trackRet(trackSek(s, ccy, fx, null), p0), sinceBench = trackRet(trackSek(b, bccy, fx, null), b0);
   const out = { bench, sinceStock, sinceBench, sinceExcess: sinceStock != null && sinceBench != null ? sinceStock - sinceBench : null, h: {} };
-  for (const [k, days] of TRACK_HORIZONS) {
+  const at = days => {
     const due = t0 + days * 86400000;
-    if (now < due) { out.h[k] = { pending: Math.ceil((due - now) / 86400000), due }; continue; }
+    if (now < due) return { pending: Math.ceil((due - now) / 86400000), due };
     const rs = trackRet(trackSek(s, ccy, fx, due), p0), rb = trackRet(trackSek(b, bccy, fx, due), b0);
     const excess = rs != null && rb != null ? rs - rb : null;
-    out.h[k] = { excess, hit: excess != null && d.direction ? d.direction * excess > 0 : null };
-  }
+    return { excess, hit: excess != null && d.direction ? d.direction * excess > 0 : null };
+  };
+  for (const [k, days] of TRACK_HORIZONS) out.h[k] = at(days);
+  const months = Math.round(+d.horizon_months);
+  if (months > 0) out.own = { months, ...at(months * TRACK_MONTH_DAYS) };
   return out;
 }
 
@@ -105,10 +110,15 @@ function triageFollowUp(t, hist, fx, now = Date.now()) {
 }
 
 // CIO-råden per tillgångsslag mot svensk kort ränta. days = [{ date, allocation (cioAllocation), rf (svensk 3-månadersränta i
-// procent den dagen) }]. Aktier följs med världsindex (ACWI) och guld med guldpriset, båda i kronor. Övervikt är rätt när
-// tillgångsslaget slog räntan, undervikt när det inte gjorde det. Neutral räknas inte. Säkra dollarn: Ja är rätt när dollarn
-// föll mot kronan, Nej när den steg.
-const CIO_TRACKED = [['Aktier', 'equities', 'ACWI', 'världsindex (ACWI) i kronor'], ['Guld', 'gold', 'GC=F', 'guldpriset i kronor']];
+// procent den dagen) }]. Aktier följs med världsindex (ACWI) och guld med guldpriset, båda i kronor. Långa räntor följs med en
+// lång svensk räntefond, eftersom Yahoo saknar ett svenskt obligationsindex: hist[CIO_LONG_RATES] = serie i kronor med
+// fondens andelsvärde, och label = vad den heter. Saknas den hoppas raden över. Övervikt är rätt när tillgångsslaget slog
+// räntan, undervikt när det inte gjorde det. Neutral räknas inte. Säkra dollarn: Ja är rätt när dollarn föll mot kronan, Nej
+// när den steg.
+const CIO_LONG_RATES = 'SE_RATES_LONG';
+const CIO_TRACKED = [['Aktier', 'equities', 'ACWI', 'världsindex (ACWI) i kronor', 'USD'],
+  ['Långa räntor', 'rates_long', CIO_LONG_RATES, 'en lång svensk räntefond, efter avgift', 'SEK'],
+  ['Guld', 'gold', 'GC=F', 'guldpriset i kronor', 'USD']];
 function cioFollowUp(days, hist, fx, now = Date.now()) {
   const dirOf = { 'ÖVERVIKT': 1, 'UNDERVIKT': -1, NEUTRAL: 0, JA: -1, NEJ: 1 };
   const one = (label, proxy, stanceOf, excessOf) => {
@@ -129,12 +139,20 @@ function cioFollowUp(days, hist, fx, now = Date.now()) {
     }
     return { what: label, proxy, stances, h };
   };
-  const rows = CIO_TRACKED.map(([label, key, sym, proxy]) => one(label, proxy, a => a && a[key],
-    (t0, due, n, day) => { const r = trackRet(trackSek(hist[sym], 'USD', fx, due), trackSek(hist[sym], 'USD', fx, t0)); return r == null ? null : r - (day.rf || 0) / 100 * n / 365; }));
+  const rows = CIO_TRACKED.filter(([, , sym]) => sym !== CIO_LONG_RATES || hist[sym]).map(([label, key, sym, proxy, ccy]) => one(label, (hist[sym] && hist[sym].label) || proxy, a => a && a[key],
+    (t0, due, n, day) => { const r = trackRet(trackSek(hist[sym], ccy, fx, due), trackSek(hist[sym], ccy, fx, t0)); return r == null ? null : r - (day.rf || 0) / 100 * n / 365; }));
   rows.push(one('Säkra dollarn', 'dollarn mot kronan', a => a && a.usd_hedge, (t0, due) => trackRet(sekRate(fx, 'USD', due), sekRate(fx, 'USD', t0))));
   return rows;
 }
 
+// Avanzas fondgraf (/_api/fund-guide/chart/{id}/{period}): dataSerie = [{ x: dagens början i ms, y: utveckling i procent sedan
+// periodens början }] → serie i kronor med andelsvärdet räknat från 100, t = dagens slut som i de andra serierna. null om
+// grafen har färre än två punkter.
+function avanzaChartSeries(dataSerie, label = null) {
+  const p = (Array.isArray(dataSerie) ? dataSerie : []).filter(q => q && Number.isFinite(q.x) && Number.isFinite(q.y));
+  return p.length < 2 ? null : { t: p.map(q => q.x + 86399999), c: p.map(q => 100 + q.y), ccy: 'SEK', label };
+}
+
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { TRACK_HORIZONS, TRACK_BENCH_CCY, trackCcy, trackAt, trackLast, sekRate, trackSek, decisionBenchmark, decisionOutcome, entryStatus, triageFollowUp, cioFollowUp };
+  module.exports = { TRACK_HORIZONS, TRACK_MONTH_DAYS, CIO_LONG_RATES, TRACK_BENCH_CCY, trackCcy, trackAt, trackLast, sekRate, trackSek, decisionBenchmark, decisionOutcome, entryStatus, triageFollowUp, cioFollowUp, avanzaChartSeries };
 }

@@ -208,7 +208,7 @@ async function fetchHoldingInfo(tickers){
         const res = j && j.quoteSummary && j.quoteSummary.result && j.quoteSummary.result[0];
         if(!res) return;
         const sd = res.summaryDetail || {}, pr = res.price || {}, ap = res.assetProfile || {};
-        const ks = res.defaultKeyStatistics || {}, th = res.topHoldings;
+        const ks = res.defaultKeyStatistics || {}, th = res.topHoldings, fd = res.financialData || {};
         const tr = res.recommendationTrend && res.recommendationTrend.trend;
         const cur = Array.isArray(tr) ? (tr.find(x => x.period === '0m') || tr[0]) : null;
         let rec = null;
@@ -217,6 +217,10 @@ async function fetchHoldingInfo(tickers){
           if(buy + hold + sell > 0) rec = { buy, hold, sell };
         }
         const pe = g(sd.trailingPE);
+        // Fwd P/E och P/B med samma valutaregler som aktiesidan (shared/valuation.js).
+        const trade = normPriceCurrency(pr.currency || sd.currency), fin = fd.financialCurrency || null, roe = g(fd.returnOnEquity);
+        const mult = quoteMultiples({ financialCurrency: fin, trailingPE: pe, forwardPE: g(sd.forwardPE) != null ? g(sd.forwardPE) : g(ks.forwardPE),
+          priceToBook: g(ks.priceToBook), returnOnEquity: roe != null ? roe * 100 : null }, trade, fin && trade.ccy && fin !== trade.ccy ? await fundFxRates() : null);
         const dy = g(sd.dividendYield); const divy = dy != null ? +(dy*100).toFixed(2) : null;
         const mc = g(pr.marketCap) != null ? g(pr.marketCap) : g(sd.marketCap);
         const chg = g(pr.regularMarketChangePercent);
@@ -237,7 +241,7 @@ async function fetchHoldingInfo(tickers){
           dag: chg != null ? +(chg*100).toFixed(2) : null,
           ar52: w52 != null ? +(w52*100).toFixed(1) : null,
           hi52: g(sd.fiftyTwoWeekHigh), lo52: g(sd.fiftyTwoWeekLow),
-          fpe: g(sd.forwardPE), pb: g(ks.priceToBook),
+          fpe: mult.forwardPe, pb: mult.pb,
           eps: g(ks.trailingEps), fwdeps: g(ks.forwardEps),
           volym: g(sd.volume), avgvol: g(sd.averageVolume) };
       } catch(e){}
