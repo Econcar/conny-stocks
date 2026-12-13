@@ -76,3 +76,32 @@ test('CIO-råden per tillgångsslag mot svensk kort ränta', () => {
   // Dollarn stod still: varken Ja eller Nej blev rätt.
   assert.deepEqual([usd.what, m1(usd).calls, m1(usd).hits], ['Säkra dollarn', 2, 0]);
 });
+
+test('djupanalysens egen horisont', () => {
+  // Köp med horisont 2 månader: aktien +10 % efter dag 30, indexet står still. Två månader = 61 dagar, nått dag 100.
+  const hist = { 'VOLV-B.ST': series(i => i < 30 ? 100 : 110, 'SEK'), '^OMX': series(() => 2500, 'SEK') }, fx = { SEK: series(() => 10, 'SEK') };
+  const d = { ticker: 'VOLV-B.ST', currency: 'SEK', price: 100, created_at: new Date(T0).toISOString(), direction: 1, benchmark: '^OMX', horizon_months: 2 };
+  const o = T.decisionOutcome(d, hist, fx, NOW);
+  assert.ok(o.own.months === 2 && o.own.hit === true && near(o.own.excess, 0.1), JSON.stringify(o.own));
+  // Horisont 36 månader har inte nåtts, och utan horisont finns ingen.
+  const far = T.decisionOutcome({ ...d, horizon_months: 36 }, hist, fx, NOW).own;
+  assert.ok(far.months === 36 && far.due === T0 + 36 * T.TRACK_MONTH_DAYS * DAY && far.pending > 900, JSON.stringify(far));
+  assert.equal(T.decisionOutcome({ ...d, horizon_months: null }, hist, fx, NOW).own, undefined);
+});
+
+test('långa räntor följs med en räntefond ur Avanzas fondgraf', () => {
+  // Avanzas graf: utveckling i procent sedan periodens början. Fonden +1 % på 30 dagar, räntan 3,65 % ger 0,3 %.
+  const pts = Array.from({ length: 101 }, (_, i) => ({ x: T0 + i * DAY, y: i < 30 ? 0 : 1 }));
+  const long = T.avanzaChartSeries(pts, 'AMF Räntefond Lång i kronor, efter avgift');
+  assert.ok(long.ccy === 'SEK' && long.c[0] === 100 && long.c[50] === 101 && long.t[0] === T0 + DAY - 1);
+  assert.equal(T.avanzaChartSeries([{ x: T0, y: 0 }]), null);
+  const hist = { ACWI: series(() => 100, 'USD'), 'GC=F': series(() => 2000, 'USD'), [T.CIO_LONG_RATES]: long }, fx = { SEK: series(() => 10, 'SEK') };
+  const day = { date: new Date(T0).toISOString().slice(0, 10), rf: 3.65, allocation: { equities: 'NEUTRAL', rates_long: 'ÖVERVIKT', gold: 'NEUTRAL', usd_hedge: null } };
+  const rows = T.cioFollowUp([day], hist, fx, NOW);
+  assert.deepEqual(rows.map(r => r.what), ['Aktier', 'Långa räntor', 'Guld', 'Säkra dollarn']);
+  const lr = rows[1].h['1m'];
+  assert.ok(rows[1].proxy.startsWith('AMF') && lr.calls === 1 && lr.hits === 1 && near(lr.alpha, 0.01 - 0.003), JSON.stringify(rows[1]));
+  // Utan fonden saknas raden.
+  const { [T.CIO_LONG_RATES]: _, ...noLong } = hist;
+  assert.ok(!T.cioFollowUp([day], noLong, fx, NOW).some(r => r.what === 'Långa räntor'));
+});

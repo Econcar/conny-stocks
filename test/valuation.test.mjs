@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
-const { tradingMultiples } = require('../shared/valuation.js');
+const { tradingMultiples, quoteMultiples } = require('../shared/valuation.js');
 
 // Yahoos tal och växelkurser 2026-12-07, belopp i miljoner.
 const perUsd = { SEK: 10.321, GBP: 0.7694, DKK: 6.874, CAD: 1.425, EUR: 0.9196 };
@@ -100,4 +100,22 @@ test('P/S, P/B och FCF-yield har samma valutafel', () => {
   near(tesco.pb, 3.0, 0.01, 'Tescos P/B');
   near(tesco.fcfYield, 6.2, 0.05, 'Tescos FCF-yield');
   assert.equal(tesco.evEbitda, 9.722);
+});
+
+test('screenerns och bevakningslistans Fwd P/E och P/B (quoteMultiples)', () => {
+  const rates = { ...perUsd, SEK: 10.341, EUR: 0.9197 };
+  // Nordea i Stockholm, screenerns quote utan ROE: forward P/E rättas mot P/E, P/B går inte att avgöra och visas inte.
+  const nda = { currency: 'SEK', financialCurrency: 'EUR', trailingPE: 12.1, forwardPE: 132.1, priceToBook: 19.6 };
+  const m = quoteMultiples(nda, SEK, rates);
+  near(m.forwardPe, 11.7, 0.11, 'Nordeas forward P/E');
+  assert.equal(m.pb, null);
+  // Med ROE (bevakningslistan och den sparade triagen): P/B räknas om.
+  near(quoteMultiples({ ...nda, returnOnEquity: 14.9 }, SEK, rates).pb, 1.74, 0.03, 'Nordeas P/B');
+  // Tesco i London: P/B i pence delas med 100, forward P/E orört.
+  const tesco = quoteMultiples({ currency: 'GBp', financialCurrency: 'GBP', trailingPE: 14, forwardPE: 12.5, priceToBook: 300.2 }, PENCE, null);
+  assert.deepEqual([tesco.forwardPe, +tesco.pb.toFixed(2)], [12.5, 3]);
+  // Samma valuta: Yahoos tal. Saknade växelkurser vid annan valuta: inga tal.
+  assert.deepEqual(quoteMultiples({ currency: 'SEK', financialCurrency: 'SEK', trailingPE: 20, forwardPE: 18, priceToBook: 3.2 }, SEK, null), { forwardPe: 18, pb: 3.2 });
+  assert.deepEqual(quoteMultiples(nda, SEK, null), { forwardPe: null, pb: null });
+  assert.deepEqual(quoteMultiples({ currency: 'SEK' }, SEK, null), { forwardPe: null, pb: null });
 });

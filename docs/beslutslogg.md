@@ -9,6 +9,24 @@ Nyast först. Poster som ångrats stryks inte — de får en rad om vad som ersa
 
 ---
 
+### 2026-12-13 · Triagens Kandidat räknas inte som köpråd, och långa räntor följs med en räntefond
+
+Triagekorten loggades som köpsignal (+1), så träffsäkerheten mätte dem mot index som om AI:n sagt Köp. Triagen väljer
+bara vilka bolag som är värda en djupanalys, och det som ska mätas är om valen gick bättre än bolagen den valde bort
+(`triageFollowUp`). Kandidat är därför neutral (0) i `DECISION_DIRECTION`, och äldre rader, som sparades med +1, läses om
+ur åtgärden (`decisionDirection`) när vyn räknar. Raderna i databasen ändras inte. **Kostnad:** triagen får ingen
+träffprocent i korten överst, bara jämförelsen med de bortvalda, som räknas först på knapptryck.
+
+CIO-rådet om långa räntor följs nu upp. Yahoo saknar ett svenskt obligationsindex, så måttstocken är den mest ägda långa
+räntefonden bland fondkandidaterna (`loadFundCandidates`), ur Avanzas fondgraf (`/_api/fund-guide/chart`). Andelsvärdet
+är efter avgift, så rådet mäts lite strängare än mot ett index. Fonden kan bytas när ägarlistan ändras. Den heter i
+tabellen. **Kostnad:** går Avanzas graf inte att hämta saknas raden.
+
+Djupanalysens `horizon_months` används nu: utfallet mot index räknas också när utlåtandets egen horisont har gått
+(`out.own` i `decisionOutcome`, kolumnen Egen horisont). Månaden räknas som 365,25 / 12 dagar.
+
+---
+
 ### 2026-12-11 · ISK-skatten i siffror, och räntor och kassa bedöms efter skatt
 
 Genomlysningen och slutsteget visste att ISK beskattas på värdet, men inte hur mycket, så en kort räntefond på ISK

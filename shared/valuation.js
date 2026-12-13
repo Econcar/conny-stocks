@@ -58,4 +58,15 @@ function tradingMultiples(f, trade, perUsd) {
   return { ...out, currencyNote: `EV, EV/EBITDA, P/S och FCF-yield är omräknade av plattformen: ${how}.${out.pb == null ? ' P/B utelämnas, för det går inte att avgöra vilken valuta Yahoo har räknat i.' : ''}` };
 }
 
-if (typeof module !== 'undefined' && module.exports) module.exports = { tradingMultiples };
+// Kolumnerna Fwd P/E och P/B i screenern och bevakningslistan, med samma valutaregler som tradingMultiples. q är en Yahoo-quote
+// ({ currency, financialCurrency, trailingPE, forwardPE, priceToBook, returnOnEquity i procent }). Screenerns quote saknar
+// avkastning på eget kapital, så P/B blir null när rapportvalutan är en annan än handelsvalutan: då går det inte att avgöra
+// vilken valuta Yahoo har räknat i. trade = { ccy, div } (normPriceCurrency). → { forwardPe, pb }.
+function quoteMultiples(q, trade, perUsd) {
+  const num = v => typeof v === 'number' && isFinite(v) ? v : null;
+  const m = tradingMultiples({ finCurrency: q.financialCurrency || null, pe: num(q.trailingPE), forwardPe: num(q.forwardPE), pb: num(q.priceToBook),
+    roe: num(q.returnOnEquity) }, trade, perUsd);
+  return { forwardPe: m.forwardPe != null ? m.forwardPe : null, pb: m.pb != null ? m.pb : null };
+}
+
+if (typeof module !== 'undefined' && module.exports) module.exports = { tradingMultiples, quoteMultiples };
