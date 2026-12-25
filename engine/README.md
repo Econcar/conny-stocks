@@ -51,6 +51,7 @@ Yahoo/Avanza ändrar svarsformat – det är en annan sorts kontroll och görs m
 | `--dry` | Kör allt utom skrivningen – skriv ut raderna i stället |
 | `--source=<id>` | Kör bara en angiven källa |
 | `--earnings-only` | Kör bara rapportkalendern (ingen AI – går bra att köra ofta) |
+| `--radar-only` | Kör bara rapportradarn (ingen AI). Läser rapportkalendern, så den behöver ha körts samma dygn |
 
 ## Schemalagt (GitHub Actions)
 
@@ -123,6 +124,11 @@ Lägg in dessa som **repo-secrets** (Settings → Secrets and variables → Acti
   `node engine/run.js --earnings-only` (lägg till `--dry` för att bara se resultatet).
   Skälet till att detta ligger i motorn: Yahoos egen kalender-endpoint är nästan tom
   (601 rader ≈ 22 unika bolag på ett år, inga nordiska) – se `../docs/beslutslogg.md`.
+- **Daglig rapportradar:** för svenska bolag som rapporterar inom 14 dagar sparar motorn (`lib/radar.js`)
+  prognosändringar (Yahoo), insynsköp 90 dagar och blankning nu och för 30/60/90 dagar sedan (FI:s register,
+  `lib/fi.js`) i `report_radar` (kräver `../supabase-report-radar.sql`). En rad per bolag och dag, och den sista före
+  rapporten låses. Poängen räknas inte än. Faller en källa sparas resten, källan står i `raw.missing` och jobbet görs
+  om i dagens reservkörning. Kör enbart den med `node engine/run.js --radar-only`.
 - **Teman i databasen + trendspaning:** temana ligger i `themes` (kräver
   `../supabase-themes.sql`, seedat med 5 st). Motorn spanar **veckovis** (enligt schemat, se ovan) efter
   nya framväxande teman (`lib/discovery.js`) och sparar dem som `status='suggested'` – du

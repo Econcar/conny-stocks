@@ -9,6 +9,29 @@ Nyast först. Poster som ångrats stryks inte — de får en rad om vad som ersa
 
 ---
 
+### 2026-12-25 · Rapportradarn, etapp 2: råvärdena sparas varje natt, utan poäng
+
+Motorn sparar nu prognosändringar, insynsköp och blankning för svenska bolag som rapporterar inom 14 dagar
+(`engine/lib/radar.js`, jobbet Rapportradar i schemat). Poängen är tom med flit: gränserna ska sättas i etapp 3, när det
+går att se hur värdena fördelar sig. Insamlingen kan inte vänta, eftersom Yahoos prognosändringar inte går att hämta i
+efterhand. Alla svenska bolag i kalendern sparas, även First North. Vilka som räknas avgörs när radarn utvärderas.
+
+- **Låsning:** den sista raden före rapportdagen låses, aldrig en rad från själva dagen, eftersom motorn kan starta sent och
+  köra efter rapporten. Datumet måste vara bekräftat, alltså skrivet av kalendern på rapportdagen eller senare.
+  **Kostnad:** flyttas en rapport i sista stund, eller står motorn still hela rapportdagen, saknas bolaget i utvärderingen.
+- **ISIN från TradingView:** FI:s register har inga tickers och Yahoo inga ISIN. TradingViews skanner har båda (alla 267
+  bolag med kommande rapport gick att koppla). Insynsaffärer kopplas sedan via bolagets LEI, eftersom anmälare ofta anger
+  ett ISIN från före en split. Ligger TradingView nere används exakt bolagsnamn.
+- **Insynsregistret hämtas veckovis:** exporten kapas tyst vid 1 000 rader. "Reviderad" räknas inte, eftersom rättelsen har en
+  egen rad.
+- **Blankningens historik räknas ur enskilda positioner** på minst 0,5 %, eftersom FI:s summa (med de små positionerna) bara
+  finns för i dag. Var tionde gammal position avslutas aldrig i registret och räknas som avslutad efter sin sista rad.
+
+Yahoos inloggning rättades samtidigt, även för rapportkalendern: när Yahoo svarade "Too Many Requests" användes den texten
+som nyckel, och alla anrop nekades.
+
+---
+
 ### 2026-12-25 · Rapportradarn, etapp 1: svenska rapportdatum sparas för gott, och poängen får en egen tabell
 
 Rapportradarn ska ge svenska bolag en poäng före rapporten och sedan mäta om poängen sa något. Det kräver historik, och

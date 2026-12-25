@@ -34,7 +34,7 @@ create policy "engine_settings – auth update" on public.engine_settings for up
 
 -- En rad per jobb med standardintervallen (samma som ENGINE_JOBS i shared/engine-schedule.js).
 insert into public.engine_settings (id, every_days) values
-  ('all', null), ('news', 1), ('deep', null), ('earnings', 1), ('risk', 1),
+  ('all', null), ('news', 1), ('deep', null), ('earnings', 1), ('radar', 1), ('risk', 1),
   ('megatrends', 7), ('cio', 1), ('aifunds', null), ('discovery', 7)
 on conflict (id) do nothing;
 

@@ -76,7 +76,9 @@ export async function onRequest(context) {
       const f = delaRad(rad);
       const emittent = (f[iEmittent] || '').trim();
       if (!emittent) continue;
-      if ((f[iStatus] || '').trim().toLowerCase() === 'makulerad') continue;
+      // Återtagen anmälan, eller en som ersatts av en rättelse med egen rad. Räknas den ersatta med blir
+      // affären dubbel, och ett köp som rättats till sälj syns som båda.
+      if (/^(makulerad|reviderad)$/i.test((f[iStatus] || '').trim())) continue;
       const nyckel = normalisera(emittent);
       if (!grupper.has(nyckel)) grupper.set(nyckel, { namn: emittent, rader: [] });
       grupper.get(nyckel).rader.push({

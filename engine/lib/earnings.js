@@ -75,27 +75,51 @@ const KEEP_PAST_SUFFIX = '.ST';
 const pastCutoff = (nowMs = Date.now()) => new Date(nowMs - PAST_KEEP_DAYS * 86400000).toISOString().slice(0, 10);
 const isStaleDate = (reportDate, cutoff) => reportDate < cutoff;
 
+// Inloggningen delas av alla anrop, även när flera startar samtidigt. `stale` = den som just nekades.
+// Yahoo begränsar hur ofta man får en crumb: svaret är då 429 med texten "Too Many Requests", som
+// aldrig får användas som crumb. Efter ett misslyckande väntar vi en minut innan vi försöker igen,
+// annars skulle vart och ett av hundratals bolag vänta ut alla omförsök.
+const AUTH_COOLDOWN_MS = 60000;
 let auth = null;
-async function getAuth(force) {
-  if (auth && !force) return auth;
+let authPending = null;
+let authFailure = null; // { at, err }
+async function getAuth(stale) {
+  if (auth && auth !== stale) return auth;
+  if (authFailure && Date.now() - authFailure.at < AUTH_COOLDOWN_MS) throw authFailure.err;
+  if (!authPending) {
+    authPending = login()
+      .then((a) => { auth = a; authFailure = null; return a; })
+      .catch((err) => { authFailure = { at: Date.now(), err }; throw err; })
+      .finally(() => { authPending = null; });
+  }
+  return authPending;
+}
+
+async function login() {
   const c = await fetch('https://fc.yahoo.com/', { headers: { 'User-Agent': UA } });
   const list = typeof c.headers.getSetCookie === 'function'
     ? c.headers.getSetCookie()
     : (c.headers.get('set-cookie') ? [c.headers.get('set-cookie')] : []);
   const cookie = list.map((x) => x.split(';')[0]).join('; ');
-  const cr = await fetch('https://query1.finance.yahoo.com/v1/test/getcrumb', {
-    headers: { 'User-Agent': UA, Cookie: cookie }
-  });
-  auth = { cookie, crumb: (await cr.text()).trim() };
-  return auth;
+  let status;
+  for (const wait of [0, 2000, 5000, 15000]) {
+    if (wait) await new Promise((r) => setTimeout(r, wait));
+    const cr = await fetch('https://query1.finance.yahoo.com/v1/test/getcrumb', {
+      headers: { 'User-Agent': UA, Cookie: cookie }
+    });
+    const crumb = (await cr.text()).trim();
+    if (cr.ok && crumb && !/[\s<{]/.test(crumb)) return { cookie, crumb };
+    status = cr.status;
+  }
+  throw new Error(`Yahoo gav ingen crumb (HTTP ${status})`);
 }
 
 // Ett anrop mot Yahoo som förnyar crumb en gång om den gått ut.
 async function yfetch(makeUrl, init = {}) {
-  let a = await getAuth(false);
+  let a = await getAuth();
   let res = await fetch(makeUrl(a), { ...init, headers: { 'User-Agent': UA, Cookie: a.cookie, ...(init.headers || {}) } });
   if (res.status === 401 || res.status === 403) {
-    a = await getAuth(true);
+    a = await getAuth(a); // någon annan kan redan ha förnyat den
     res = await fetch(makeUrl(a), { ...init, headers: { 'User-Agent': UA, Cookie: a.cookie, ...(init.headers || {}) } });
   }
   return res;
@@ -210,5 +234,6 @@ async function runEarningsCalendar({ dry = false } = {}) {
   return { universe: tickers.length, written, missing };
 }
 
+// yfetch används även av rapportradarn (lib/radar.js).
 // dedupeCompanies, TRADABLE, pastCutoff och isStaleDate exporteras för enhetstest (test/engine-earnings.test.mjs).
-module.exports = { runEarningsCalendar, dedupeCompanies, TRADABLE, pastCutoff, isStaleDate };
+module.exports = { runEarningsCalendar, yfetch, dedupeCompanies, TRADABLE, pastCutoff, isStaleDate };

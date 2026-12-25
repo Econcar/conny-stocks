@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
-const { dedupeCompanies, TRADABLE, pastCutoff, isStaleDate } = require('../engine/lib/earnings.js');
+const { yfetch, dedupeCompanies, TRADABLE, pastCutoff, isStaleDate } = require('../engine/lib/earnings.js');
 
 const r = (ticker, exchange, name) => ({ ticker, exchange, name });
 
@@ -83,4 +83,16 @@ test('rensningen lämnar svenska passerade rapporter', async () => {
   assert.equal(past.get('ticker'), 'not.like.*.ST');
   // Den andra rensningen gäller bara framtida rader.
   assert.match(new URL(calls[1][1]).searchParams.get('report_date'), /^gte\./);
+});
+
+test('Yahoos "Too Many Requests" används aldrig som crumb, och samtidiga anrop delar inloggning', async (t) => {
+  let logins = 0;
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    if (url.includes('fc.yahoo.com')) return new Response('', { status: 404, headers: { 'set-cookie': 'A3=x; Path=/' } });
+    if (url.includes('getcrumb')) return ++logins === 1 ? new Response('Too Many Requests', { status: 429 }) : new Response('abc123');
+    return new Response('{}', { status: url.endsWith('crumb=abc123') ? 200 : 401 });
+  });
+  const res = await Promise.all([1, 2, 3].map(() => yfetch((a) => 'https://query1.finance.yahoo.com/x?crumb=' + a.crumb)));
+  assert.deepEqual(res.map((r) => r.status), [200, 200, 200]);
+  assert.equal(logins, 2); // ett nekat försök och ett som gick, inte ett per anrop
 });
