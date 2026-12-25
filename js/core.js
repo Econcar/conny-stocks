@@ -282,6 +282,7 @@ function showSection(s) {
   if(s === 'analyses') renderAnalyses();
   if(s === 'aifund') renderAIFund();
   if(s === 'earnings') renderEarnings();
+  if(s === 'radar') renderRadar();
   if(s === 'aicost') renderAiCost();
   if(s === 'track') renderTrack();
   if(s === 'model') renderModelPortfolios();

@@ -134,6 +134,30 @@ try {
     await sleep(2500); // låt flikarnas hämtningar landa – fel där fångas också
   });
 
+  await check('Rapportradarn: kommande rapporter, orsakerna bakom poängen och utfallet', async () => {
+    const r = await inPage(async () => {
+      const real = sb.from, today = new Date().toLocaleDateString('sv-SE'), out = {};
+      const base = { as_of: today, report_date: radarShift(today, 5), estimate: false, score: 62.5, s_turnaround: null, s_estimates: 25, s_insider: 9.4, s_short: 12.5,
+        raw: { lei: 'X', result: null, estimates: { '0y': { now: 6, d90: 4 } }, insider: { buy_sek: 0, sell_sek: 2e6, buy_off_sek: 0, sell_off_sek: 0 }, short: { now: 0, d60: 0 }, missing: [] } };
+      const next = [{ ...base, ticker: 'X-A.ST', name: 'Test <b>A</b>' }, { ...base, ticker: 'X-B.ST', name: 'Test <b>B</b>' }];
+      const done = Array.from({ length: 30 }, (_, i) => ({ ticker: 'D' + i + '.ST', name: 'D' + i, lei: 'D' + i, report_date: '2027-02-04', estimate: false, score: i, ret_day: 1, ret_day_ix: i >= 27 ? 12 : 1, ret_20d_ix: null, ret_60d_ix: null }));
+      const answer = data => { const q = {}; for(const k of ['eq', 'gte', 'lt', 'not', 'order', 'limit', 'range']) q[k] = () => q; q.then = ok => ok({ data, error: null }); return q; };
+      try {
+        sb.from = () => ({ select: cols => answer(cols === 'as_of' ? [{ as_of: today }] : cols.includes('ret_day') ? done : next) });
+        radarTab = 'next'; showSection('radar'); await renderRadar();
+        const body = document.getElementById('radar-body');
+        out.rows = body.querySelectorAll('.radar-row').length; out.next = body.textContent; out.html = body.querySelectorAll('.radar-row summary b').length;
+        setRadarTab('done'); out.done = body.textContent;
+      } finally { sb.from = real; }
+      return out;
+    });
+    assert(r.rows === 1 && r.next.includes('X-B.ST') && !r.next.includes('X-A.ST'), 'A- och B-aktien ska ge en rad, B-aktiens: ' + r.rows);
+    assert(r.html === 0, 'bolagsnamnet tolkas som HTML');
+    assert(r.next.includes('höjts med 40,0 %') && r.next.includes('sålt för 2,0 mkr'), 'orsakerna bakom poängen saknas');
+    assert(r.next.includes('▲ Prognoser +17') && r.next.includes('▼ Insynsköp −4'), 'signalernas bidrag visas fel');
+    assert(/50 % \(3 av 6\)/.test(r.done) && /10 % \(3 av 30\)/.test(r.done), 'träffsäkerheten visas fel');
+  });
+
   await check('aktiesidan laddar (Aktiedetalj)', async () => {
     await evaluate(`await loadStock('AAPL', 'Apple')`);
     await sleep(1500);

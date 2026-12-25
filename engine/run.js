@@ -82,7 +82,7 @@ async function runRadar() {
   try {
     const { runReportRadar } = require('./lib/radar');
     const info = await runReportRadar();
-    console.log(`Rapportradar: ${info.companies} svenska bolag rapporterar inom 14 dagar, ${info.written} rader skrivna, ${info.locked} låsta.`);
+    console.log(`Rapportradar: ${info.companies} svenska bolag rapporterar inom 14 dagar, ${info.written} rader skrivna, ${info.locked} låsta, utfall ifyllt för ${info.outcomes}.`);
     // Saknas en källa görs jobbet om i dagens reservkörning. Det som gick att hämta är redan sparat.
     if (info.failed.length) console.error(`Rapportradar: ofullständigt underlag (${info.failed.join(', ')}).`);
     return !info.failed.length;

@@ -126,8 +126,10 @@ Lägg in dessa som **repo-secrets** (Settings → Secrets and variables → Acti
   (601 rader ≈ 22 unika bolag på ett år, inga nordiska) – se `../docs/beslutslogg.md`.
 - **Daglig rapportradar:** för svenska bolag som rapporterar inom 14 dagar sparar motorn (`lib/radar.js`)
   åtta kvartalsresultat (TradingView), prognosändringar (Yahoo), insynsköp 90 dagar och blankning nu och för 30/60/90
-  dagar sedan (FI:s register, `lib/fi.js`), och räknar en poäng 0–100 där 50 är neutralt (`lib/radar-score.js`). Sparas i `report_radar` (kräver `../supabase-report-radar.sql`). En rad per bolag och dag, och den sista före
-  rapporten låses. Ändras gränserna i poängen ska `VERSION` bytas. Faller en källa sparas resten, källan står i `raw.missing` och jobbet görs
+  dagar sedan (FI:s register, `lib/fi.js`), och räknar en poäng 0–100 där 50 är neutralt (`../shared/radar.js`). Sparas i
+  `report_radar` (kräver `../supabase-report-radar.sql`). En rad per bolag och dag, och den sista före rapporten låses. Därefter
+  fylls utfallet i (`ret_*`): rapportdagen samt 20 och 60 handelsdagar senare, mot OMXSPI (Yahoo). Appen visar det i vyn
+  Rapportradar. Ändras gränserna i poängen ska `RADAR_VERSION` bytas. Faller en källa sparas resten, källan står i `raw.missing` och jobbet görs
   om i dagens reservkörning. Kör enbart den med `node engine/run.js --radar-only`.
 - **Teman i databasen + trendspaning:** temana ligger i `themes` (kräver
   `../supabase-themes.sql`, seedat med 5 st). Motorn spanar **veckovis** (enligt schemat, se ovan) efter

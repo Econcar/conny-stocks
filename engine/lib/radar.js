@@ -1,17 +1,20 @@
 // Rapportradarn: samlar råvärdena bakom signalerna för svenska bolag som rapporterar inom 14 dagar,
-// räknar poängen (lib/radar-score.js) och låser den sista raden före rapporten. Ingen AI inblandad.
+// räknar poängen (shared/radar.js), låser den sista raden före rapporten och fyller i hur kursen gick efteråt.
+// Ingen AI inblandad.
 //
 // Råvärdena sparas tillsammans med poängen, så att den går att räkna om. Tabellen: supabase-report-radar.sql. Se docs/beslutslogg.md.
 
 const { yfetch } = require('./earnings');
 const fi = require('./fi');
 const store = require('./store');
-const { VERSION, scoreRow } = require('./radar-score');
+const { RADAR_VERSION, radarScoreRow, radarOutcome, radarDaysSince } = require('../../shared/radar');
 
 const WINDOW_DAYS = 14;        // så långt före rapporten börjar bolaget följas
 const INSIDER_DAYS = 90;
 const LOCK_LOOKBACK_DAYS = 10; // så länge försöker motorn låsa efter en missad körning
 const CONCURRENCY = 5;
+const INDEX = '^OMXSPI';       // hela Stockholmsbörsen utan utdelningar, som kurserna
+const OUTCOME_DAYS = 130;      // 60 handelsdagar är knappt tre månader. Därefter ger motorn upp om en kurs saknas
 
 // ── TradingView: ISIN och kvartalsresultat ──────────────────────────────────
 // Ett enda anrop ger alla svenska bolag. ISIN behövs för FI:s register, som inte har några tickers (Yahoo
@@ -200,7 +203,7 @@ async function collect(companies, today) {
       ticker: c.ticker, as_of: today, report_date: c.report_date, estimate: c.estimate === true,
       name: c.name || '',
       market_cap: tv.marketCap || c.market_cap || null, // Yahoo saknar det för några (ASSA-B) och räknar ibland bara ett aktieslag (CORE-A)
-      version: VERSION,
+      version: RADAR_VERSION,
       raw: {
         isin: company.isin, lei,
         result: tv.result || null,
@@ -210,7 +213,7 @@ async function collect(companies, today) {
         missing // källor som inte gick att hämta. null utan att stå här = källan har inget om bolaget
       }
     };
-    return { ...row, ...scoreRow(row) };
+    return { ...row, ...radarScoreRow(row) };
   });
   return { rows, failed: [...failed] };
 }
@@ -240,6 +243,61 @@ function pickLocks(radarRows, calendar, today) {
   return [...groups.values()];
 }
 
+// ── Utfallet efter rapporten ────────────────────────────────────────────────
+
+// Stängningskurser det senaste året till och med i går: [['2027-01-28', 101.5], …]. Dagens kurs är inte klar när motorn kör.
+// null = Yahoo känner inte till aktien (avnoterad eller bytt ticker).
+function parseCloses(json, today) {
+  const r = (((json || {}).chart || {}).result || [])[0];
+  if (!r) return null;
+  const close = (((r.indicators || {}).quote || [])[0] || {}).close || [];
+  const byDay = new Map();
+  (r.timestamp || []).forEach((t, i) => {
+    const day = new Date((t + ((r.meta || {}).gmtoffset || 0)) * 1000).toISOString().slice(0, 10);
+    if (close[i] > 0 && day < today) byDay.set(day, close[i]);
+  });
+  return [...byDay].sort((a, b) => a[0].localeCompare(b[0]));
+}
+
+async function fetchCloses(ticker, today) {
+  const res = await yfetch(() => `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker)}?range=1y&interval=1d`);
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`kurser HTTP ${res.status}`);
+  return parseCloses(await res.json(), today);
+}
+
+// Vad ska fyllas i? Bara det som saknas och som det gått tillräckligt många handelsdagar för.
+const missingOutcomes = (row, days) => [['ret_day', 0], ['ret_20d', 20], ['ret_60d', 60]]
+  .filter(([id, n]) => row[id] == null && days >= n).map(([id]) => id);
+
+// Fyller i utfallet för låsta rader. Ett ifyllt värde ändras aldrig. → { filled, failed }
+async function fillOutcomes(today) {
+  const rows = await store.readRadarOutcomes({ from: fi.addDays(today, -OUTCOME_DAYS), to: fi.addDays(today, -1) });
+  if (!rows.length) return { filled: 0, failed: false };
+  const index = await fetchCloses(INDEX, today);
+  if (!index || !index.length) throw new Error(`Yahoo gav inga kurser för ${INDEX}`);
+  const due = rows.map((row) => ({ row, ids: missingOutcomes(row, radarDaysSince(index, row.report_date)) })).filter((d) => d.ids.length);
+  const noPrice = [];
+  let filled = 0, errors = 0, next = 0;
+  await Promise.all(Array.from({ length: CONCURRENCY }, async () => {
+    while (next < due.length) {
+      const { row, ids } = due[next++];
+      try {
+        const got = radarOutcome(await fetchCloses(row.ticker, today) || [], index, row.report_date);
+        const have = ids.filter((id) => got[id] != null);
+        if (have.length < ids.length) noPrice.push(row.ticker);
+        if (!have.length) continue;
+        await store.setRadarOutcome(row, Object.fromEntries(have.flatMap((id) => [[id, got[id]], [id + '_ix', got[id + '_ix']]])));
+        filled++;
+      } catch (err) {
+        if (!errors++) console.error(`  Rapportradar, utfall (${row.ticker}, fler visas inte): ${err.message}`);
+      }
+    }
+  }));
+  if (noPrice.length) console.log(`  Rapportradar: kurs saknas för utfallet i ${noPrice.join(', ')}.`);
+  return { filled, failed: errors > 0 };
+}
+
 async function runReportRadar({ now = new Date() } = {}) {
   if (!(await store.radarTableExists())) {
     throw new Error('Tabellen report_radar saknas. Kör supabase-report-radar.sql i Supabase → SQL Editor först.');
@@ -253,16 +311,24 @@ async function runReportRadar({ now = new Date() } = {}) {
   let lockedCount = 0;
   for (const l of locks) { await store.lockRadarRows(l, now.toISOString()); lockedCount += l.tickers.length; }
 
+  let outcome;
+  try { outcome = await fillOutcomes(today); } catch (err) {
+    console.error(`  Rapportradar, utfall: ${err.message}`);
+    outcome = { filled: 0, failed: true };
+  }
+  const base = { locked: lockedCount, outcomes: outcome.filled };
+  const late = outcome.failed ? ['utfall'] : [];
+
   const companies = pickCompanies(calendar, today);
-  if (!companies.length) return { companies: 0, written: 0, locked: lockedCount, failed: [] };
+  if (!companies.length) return { ...base, companies: 0, written: 0, failed: late };
   const { rows, failed } = await collect(companies, today);
   const count = (f) => rows.filter(f).length;
   console.log(`  Rapportradar: poäng för ${count((r) => r.score != null)}, kvartalsresultat för ${count((r) => r.raw.result)}, prognoser för ${count((r) => r.raw.estimates)} av ${rows.length}, insynsaffärer i ${count((r) => r.raw.insider && r.raw.insider.buys + r.raw.insider.sells)}, blankning i ${count((r) => r.raw.short && (r.raw.short.now || r.raw.short.d60 || r.raw.short.total))}, ${count((r) => !r.raw.isin)} utan ISIN.`);
   const written = await store.upsertRadarRows(rows);
-  return { companies: companies.length, written, locked: lockedCount, failed };
+  return { ...base, companies: companies.length, written, failed: [...failed, ...late] };
 }
 
 module.exports = {
-  runReportRadar, collect,
+  runReportRadar, collect, fetchCloses, parseCloses, missingOutcomes,
   parseEstimates, parseResult, tvToYahoo, findLei, insiderSummary, shortSummary, pickCompanies, pickLocks // för enhetstest
 };
