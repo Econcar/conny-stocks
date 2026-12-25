@@ -90,7 +90,7 @@ Lägg in dessa som **repo-secrets** (Settings → Secrets and variables → Acti
 - **Fas 1 (klar):** första riktiga källan – RSS-finansnyheter – end-to-end, med
   dedup mot redan lagrade signaler.
 - **Fas 2 (klar):** djupanalys-kaskad – materiella dokument (impact ≥ `ENGINE_DEEP_THRESHOLD`,
-  default 0.5) skickas vidare till en starkare modell (`ENGINE_DEEP_MODEL`, default Opus 4.8)
+  default 0.5) skickas vidare till en starkare modell (`ENGINE_DEEP_MODEL`, default Sonnet 5.6)
   som fyller `analysis` (rationale) + `model` i signalen. Kräver Fas 2-migrationen
   (`../supabase-signals-fas2.sql`). Kostnadstak: `ENGINE_DEEP_MAX` (default 20/varv).
 - **Fas 3 (pågår):** fler adaptrar. Klart: **SEC EDGAR 8-K**, **SEC Form 4 (insider)**, **breddad RSS**
@@ -105,7 +105,7 @@ Lägg in dessa som **repo-secrets** (Settings → Secrets and variables → Acti
   uträkningar ligger i `../shared/cio.js`, som även appens knapp på Översikt laddar – ändra
   där, inte på två ställen. Marknadsdatan hämtas via appens egna `/api`-proxys
   (`ENGINE_APP_URL`, default `https://conny-stocks.pages.dev`), så FRED-nyckeln behövs bara i
-  Cloudflare. Modell via `ENGINE_CIO_MODEL` (default Sonnet 5, effort medium). Kör enbart den
+  Cloudflare. Modell via `ENGINE_CIO_MODEL` (default Sonnet 5.6, effort medium). Kör enbart den
   med `node engine/run.js --cio-only`. En analys som kapats eller saknar sektion 7 sparas inte:
   den förra ligger kvar och körningen slutar med kod 1. Det som inte gick att hämta till underlaget
   loggas och sparas i `snapshot.missing_data`. Analysen vilar på söndagar om lördagens körning gick.

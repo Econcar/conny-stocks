@@ -31,8 +31,8 @@ test('försvunnen modell: markeras med vilka analyser som använder den', () => 
 
 test('vilka modeller analyserna använder: val eller standard', () => {
   const u = usedModels({ news: { model: 'claude-haiku-5-5' } });
-  assert.deepEqual(u['claude-haiku-5-5'], ['Nyhetstriage']);
-  assert.ok(u['claude-sonnet-5'].includes('Riskbarometer'));
+  assert.deepEqual(u['claude-haiku-5-5'], ['Nyhetstriage', 'Översättning']);
+  assert.ok(u['claude-sonnet-5-6'].includes('Riskbarometer'));
 });
 
 test('capabilities sammanfattas', () => {

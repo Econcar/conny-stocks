@@ -1251,7 +1251,7 @@ try {
       }`);
     const o = r.loggedOut, i = r.loggedIn;
     assert(o.saved === 0 && o.cioSel === 'claude-sonnet-5-5', 'utloggad: ' + JSON.stringify(o));
-    assert(/Sparat bara i den här webbläsaren – motorn kör Sonnet 5\./.test(o.cio) && /Logga in/.test(o.cio), 'varningen saknas: ' + o.cio);
+    assert(/Sparat bara i den här webbläsaren – motorn kör Sonnet 5\.6\./.test(o.cio) && /Logga in/.test(o.cio), 'varningen saknas: ' + o.cio);
     assert(i.saved.join() === 'cio:claude-sonnet-5-5:high', 'fel uppladdning: ' + i.saved.join());
     assert(!/bara i den här webbläsaren/.test(i.cio), 'varningen ligger kvar efter uppladdningen: ' + i.cio);
     assert(i.riskSel === 'claude-opus-5-5' && i.local.risk.model === 'claude-opus-5-5', 'molnets nyare val skrevs över: ' + JSON.stringify(i));

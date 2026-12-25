@@ -10,7 +10,7 @@ app.use(helmet());
 app.use(bodyParser.json());
 
 // Models configuration: comma-separated list in env var
-const allowedModelsEnv = process.env.CLAUDE_ALLOWED_MODELS || 'claude-sonnet-4-6,claude-2';
+const allowedModelsEnv = process.env.CLAUDE_ALLOWED_MODELS || 'claude-sonnet-5-6,claude-opus-5-6,claude-haiku-5-5';
 const allowedModels = allowedModelsEnv.split(',').map(s => s.trim()).filter(Boolean);
 const defaultModel = process.env.CLAUDE_DEFAULT_MODEL || allowedModels[0];
 

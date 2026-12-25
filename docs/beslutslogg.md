@@ -9,6 +9,19 @@ Nyast först. Poster som ångrats stryks inte — de får en rad om vad som ersa
 
 ---
 
+### 2026-12-25 · Opus 5.6 och Sonnet 5.6 läggs in, och standardmodellerna byts till de nyaste
+
+Standardmodellerna var Haiku 4.5 och Sonnet 5, och de gällde för analyser utan eget val. Nu är de Haiku 5.5 och
+Sonnet 5.6. Priset är detsamma för Sonnet och en tiondel för Haiku, och Anthropic garanterar inte längre Haiku 4.5
+(tidigaste avveckling var 2026-10-15). Rekommendationerna pekar på Sonnet 5.6 och Opus 5.6. Egna val i `engine_settings`
+ändras inte. **Kostnad:** de nya standardmodellerna tar inte tvingat verktyg på samma sätt (`auto` används), så
+enstaka dokument kan bli utan bedömning. Opus 5.6 kräver att Anthropic får spara datan i 30 dagar.
+
+Motorns standard läses nu ur `AI_ANALYSES`, så appen och motorn kan inte visa olika. Tankenivån skrivs ut,
+eftersom Sonnet 5.6 har Medel som eget förval där Sonnet 5 hade Hög.
+
+---
+
 ### 2026-12-13 · Triagens Kandidat räknas inte som köpråd, och långa räntor följs med en räntefond
 
 Triagekorten loggades som köpsignal (+1), så träffsäkerheten mätte dem mot index som om AI:n sagt Köp. Triagen väljer

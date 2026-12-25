@@ -92,7 +92,7 @@ function aiPriceTableHtml(){
       <thead><tr><th>Modell</th><th>ID</th><th style="text-align:right">In (USD)</th><th style="text-align:right">Ut (USD)</th><th style="text-align:right">In / Ut (SEK)</th></tr></thead>
       <tbody>${rows}</tbody></table></div>
     <div style="padding:10px 14px;font-size:11px;color:var(--text3)">
-      Cache-läsning debiteras 0,1× in-priset (Opus 5.5 och Sonnet 5.5 0,05×, Fable 5.2 0,025×), cache-skapande 1,25×. Haiku 5.5 kostar $0,50/$2,50 för prompter över 100 000 tokens. Webbsök ~$0,01 per sökning.
+      Cache-läsning debiteras 0,1× in-priset (Opus och Sonnet 5.5/5.6 0,05×, Fable 5.2 0,025×), cache-skapande 1,25×. Haiku 5.5 kostar $0,50/$2,50 för prompter över 100 000 tokens. Webbsök ~$0,01 per sökning.
       SEK ≈ USD × ${SEK_PER_USD}. Anthropics och Googles prislistor; uppdateras för hand i koden om den ändras.
     </div>
   </div>`;
@@ -213,11 +213,11 @@ Format: Använd **fetstil** för viktiga punkter. Använd - för punktlistor. H�
   ];
 
   try {
-    const selectedModel = document.getElementById('model-select')?.value || 'claude-haiku-4-5';
+    const selectedModel = document.getElementById('model-select')?.value || 'claude-haiku-5-5';
     const body = { model: selectedModel, max_tokens: 8000, system: systemPrompt, messages };
     // Bifoga webbsök-verktyget bara när användaren slagit på det (kostar extra).
-    // Dynamisk filtrering (_20260209) stöds av Fable 5 / Opus 4.8 / Sonnet 4.6; Haiku
-    // 4.5 använder grundvarianten.
+    // Dynamisk filtrering (_20260209) stöds från Sonnet 4.6 / Opus 4.8 och uppåt; Haiku
+    // använder grundvarianten.
     if(webSearchOn){
       const searchType = /haiku/.test(selectedModel) ? 'web_search_20250305' : 'web_search_20260209';
       body.tools = [{ type: searchType, name: 'web_search', max_uses: 5 }];
