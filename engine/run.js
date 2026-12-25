@@ -11,7 +11,7 @@
 //   --demo   inkludera demokällan (testa kedjan utan riktig datakälla)
 //   --dry    kör allt utom skrivningen till Supabase (skriv ut i stället)
 //   --source=<id>  kör bara en angiven källa
-//   --risk-only, --trends-only, --discover, --cio-only, --funds-only, --earnings-only
+//   --risk-only, --trends-only, --discover, --cio-only, --funds-only, --earnings-only, --radar-only
 //            kör bara ett jobb – oavsett paus och intervall i appen
 
 require('./lib/env'); // ladda engine/.env FÖRST – innan moduler läser process.env
@@ -30,13 +30,14 @@ const DEEP_THRESHOLD = Number(process.env.ENGINE_DEEP_THRESHOLD || 0.6);
 const DEEP_MAX = Number(process.env.ENGINE_DEEP_MAX || 10);
 
 function parseArgs(argv) {
-  const args = { demo: false, dry: false, source: null, riskOnly: false, trendsOnly: false, discover: false, fundsOnly: false, earningsOnly: false, cioOnly: false, modelsOnly: false };
+  const args = { demo: false, dry: false, source: null, riskOnly: false, trendsOnly: false, discover: false, fundsOnly: false, earningsOnly: false, radarOnly: false, cioOnly: false, modelsOnly: false };
   for (const a of argv.slice(2)) {
     if (a === '--demo') args.demo = true;
     else if (a === '--dry') args.dry = true;
     else if (a === '--cio-only') args.cioOnly = true;
     else if (a === '--models-only') args.modelsOnly = true;
     else if (a === '--earnings-only') args.earningsOnly = true;
+    else if (a === '--radar-only') args.radarOnly = true;
     else if (a === '--risk-only') args.riskOnly = true;
     else if (a === '--trends-only') args.trendsOnly = true;
     else if (a === '--discover') args.discover = true;
@@ -72,6 +73,21 @@ async function runEarnings(dry) {
     return true;
   } catch (err) {
     console.error(`Rapportkalendern misslyckades: ${err.message}`);
+    return false;
+  }
+}
+
+// Rapportradarn: råvärden för svenska bolag som snart rapporterar → report_radar. Ingen AI.
+async function runRadar() {
+  try {
+    const { runReportRadar } = require('./lib/radar');
+    const info = await runReportRadar();
+    console.log(`Rapportradar: ${info.companies} svenska bolag rapporterar inom 14 dagar, ${info.written} rader skrivna, ${info.locked} låsta.`);
+    // Saknas en källa görs jobbet om i dagens reservkörning. Det som gick att hämta är redan sparat.
+    if (info.failed.length) console.error(`Rapportradar: ofullständigt underlag (${info.failed.join(', ')}).`);
+    return !info.failed.length;
+  } catch (err) {
+    console.error(`Rapportradarn misslyckades: ${err.message}`);
     return false;
   }
 }
@@ -337,6 +353,7 @@ async function main() {
   if (args.cioOnly) return runOnly('cio', 'CIO-analysen', runDailyCio);
   if (args.modelsOnly) { await loadSchedule(); return modelCheck(); }
   if (args.fundsOnly) return runOnly('aifunds', 'AI-fond-omvärderingen', runDailyAIFunds);
+  if (args.radarOnly) return runOnly('radar', 'rapportradarn', runRadar);
   if (args.earningsOnly) {
     // --dry: rör inte Supabase (inget schema att läsa eller skriva).
     if (args.dry) { console.log('Kör endast rapportkalendern.'); await runEarnings(true); return; }
@@ -380,6 +397,7 @@ async function main() {
   if (!args.dry) {
     const jobs = [
       ['earnings', () => runEarnings(false)],
+      ['radar', runRadar], // efter kalendern, som den läser
       ['risk', runDailyRisk],
       ['megatrends', runWeeklyTrends],
       ['cio', runDailyCio],

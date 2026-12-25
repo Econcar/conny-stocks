@@ -17,6 +17,7 @@ const ENGINE_JOBS = [
   { id: 'news',       label: 'Nyhetstriage',      every: 1, ctx: 'engine-triage',     desc: 'Hämtar nyheter och rapporter och låter AI:n sålla dem till signaler.' },
   { id: 'deep',       label: 'Djupanalys',        every: null,                         desc: 'Starkare modell på de viktigaste nyheterna. Följer nyhetstriagen.' },
   { id: 'earnings',   label: 'Rapportkalender',   every: 1,                            desc: 'Nästa rapportdatum för bolagen. Ingen AI-kostnad.' },
+  { id: 'radar',      label: 'Rapportradar',      every: 1,                            desc: 'Sparar prognosändringar, insynsköp och blankning för svenska bolag som rapporterar inom 14 dagar. Ingen AI-kostnad.' },
   { id: 'risk',       label: 'Riskbarometer',     every: 1, ctx: 'engine-risk',       desc: 'AI:ns sammanvägning av riskindikatorerna.' },
   { id: 'megatrends', label: 'Megatrender',       every: 7, ctx: 'engine-megatrends', desc: 'AI-analys av megatrenderna, grundad i signalerna.' },
   { id: 'cio',        label: 'CIO-analys',        every: 1, ctx: 'engine-cio',        needsTrading: true, desc: 'Taktisk tillgångsallokering. Vilar på söndagar, då börserna varit stängda sedan lördagens körning.' },

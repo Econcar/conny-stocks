@@ -273,6 +273,84 @@ async function pruneEarnings({ pastCutoffDate, staleBeforeIso, keepPastSuffix })
   return true;
 }
 
+// ── Rapportradarn (supabase-report-radar.sql) ───────────────────────────────
+
+// Läser alla rader som matchar frågan. Supabase ger högst 1 000 rader per svar, så svaret hämtas
+// sidvis. `query` måste ha en entydig sortering (order), annars kan rader hoppas över mellan sidorna.
+async function readAll(table, query) {
+  if (!SUPABASE_URL || !SERVICE_KEY) {
+    throw new Error('Saknar SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY i miljön');
+  }
+  const PAGE = 1000;
+  const out = [];
+  for (;;) {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/${table}?${query}&limit=${PAGE}&offset=${out.length}`, {
+      headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}` }
+    });
+    if (!res.ok) throw new Error(`Supabase-läsning (${table}) misslyckades (${res.status}): ${await res.text()}`);
+    const rows = await res.json();
+    out.push(...rows);
+    if (rows.length < PAGE) return out;
+  }
+}
+
+async function radarTableExists() {
+  if (!SUPABASE_URL || !SERVICE_KEY) {
+    throw new Error('Saknar SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY i miljön');
+  }
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/report_radar?select=ticker&limit=1`, {
+    headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}` }
+  });
+  if (res.ok) return true;
+  const detail = await res.text();
+  if (res.status === 404 || /PGRST205|42P01/.test(detail)) return false;
+  throw new Error(`Supabase-läsning (report_radar) misslyckades (${res.status}): ${detail}`);
+}
+
+// Rapportkalendern för tickers med ändelsen `suffix`, från–till (ISO-datum, båda med).
+const readCalendar = ({ from, to, suffix }) => readAll('earnings_calendar',
+  'select=ticker,name,report_date,estimate,market_cap,updated_at' +
+  `&ticker=like.${encodeURIComponent('*' + suffix)}&report_date=gte.${from}&report_date=lte.${to}&order=report_date,ticker`);
+
+// Radarns rader för rapporter från–till – bara det som låsningen behöver.
+const readRadarRows = ({ from, to }) => readAll('report_radar',
+  `select=ticker,as_of,report_date,locked_at&report_date=gte.${from}&report_date=lte.${to}&order=ticker,as_of`);
+
+async function upsertRadarRows(rows) {
+  for (let i = 0; i < rows.length; i += 200) {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/report_radar?on_conflict=ticker,as_of`, {
+      method: 'POST',
+      headers: {
+        apikey: SERVICE_KEY,
+        Authorization: `Bearer ${SERVICE_KEY}`,
+        'Content-Type': 'application/json',
+        Prefer: 'resolution=merge-duplicates,return=minimal'
+      },
+      body: JSON.stringify(rows.slice(i, i + 200))
+    });
+    if (!res.ok) throw new Error(`Supabase-skrivning (report_radar) misslyckades (${res.status}): ${await res.text()}`);
+  }
+  return rows.length;
+}
+
+// Låser raderna för en grupp bolag med samma poängdag och rapportdag. Därefter släpper databasen bara
+// igenom ändringar av utfallet (triggern report_radar_guard).
+async function lockRadarRows({ as_of, report_date, tickers }, at) {
+  const list = tickers.map((t) => `"${t}"`).join(',');
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/report_radar?as_of=eq.${as_of}&report_date=eq.${report_date}` +
+    `&locked_at=is.null&ticker=in.${encodeURIComponent(`(${list})`)}`, {
+    method: 'PATCH',
+    headers: {
+      apikey: SERVICE_KEY,
+      Authorization: `Bearer ${SERVICE_KEY}`,
+      'Content-Type': 'application/json',
+      Prefer: 'return=minimal'
+    },
+    body: JSON.stringify({ locked_at: at })
+  });
+  if (!res.ok) throw new Error(`Supabase-skrivning (report_radar, låsning) misslyckades (${res.status}): ${await res.text()}`);
+}
+
 // AI-kostnadslogg: en rad per AI-anrop från motorn (user_id = null). Servicerollen
 // kringgår RLS. Se supabase-ai-usage.sql.
 async function recordAiUsage(row) {
@@ -383,5 +461,5 @@ module.exports = {
   upsertSignals, recentExternalIds, upsertRiskAnalysis, recentSignals, upsertMegatrend,
   upsertCioAnalysis, recentCioAllocations, latestMegatrends, getEngineSettings, markEngineRun, lastAiUsageAt,
   getThemes, insertThemes, getAIFunds, updateAIFundData, upsertEarnings, pruneEarnings,
-  earningsTableExists, recordAiUsage
+  earningsTableExists, radarTableExists, readCalendar, readRadarRows, upsertRadarRows, lockRadarRows, recordAiUsage
 };

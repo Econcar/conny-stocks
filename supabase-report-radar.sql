@@ -1,6 +1,6 @@
 -- ════════════════════════════════════════════════════════════════
 -- Rapportradarn: poäng före rapporten och utfall efter (kör i Supabase → SQL Editor)
--- Fylls av motorn från etapp 2. Se docs/beslutslogg.md.
+-- Fylls av motorn varje natt (engine/lib/radar.js). Poängen (s_* och score) är tom till etapp 3. Se docs/beslutslogg.md.
 -- Skriptet är idempotent – går att köra om utan fel, och inget data försvinner.
 -- ════════════════════════════════════════════════════════════════
 
@@ -67,6 +67,13 @@ drop policy if exists "report_radar – publik läsning" on public.report_radar;
 create policy "report_radar – publik läsning"
   on public.report_radar for select
   using (true);
+
+-- Jobbets rad i motorns schema (AI-kostnader → Automatiska analyser), där motorn noterar senaste körningen.
+do $$ begin
+  if to_regclass('public.engine_settings') is not null then
+    insert into public.engine_settings (id, every_days) values ('radar', 1) on conflict (id) do nothing;
+  end if;
+end $$;
 
 -- Läs om API:ts schema direkt (annars kan det dröja innan tabellen syns för motorn).
 notify pgrst, 'reload schema';
