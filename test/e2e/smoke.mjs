@@ -1159,7 +1159,7 @@ try {
         return { before, changed, paused, loggedOut, missing };
       } finally { currentUser = realUser; sb.from = realFrom; renderEngineSchedule(); }`);
     const b = r.before;
-    assert(b.rows === 8, `fel antal jobb i schemat: ${b.rows}`);
+    assert(b.rows === 9, `fel antal jobb i schemat: ${b.rows}`);
     assert(b.megaEvery === '7' && /ca \d\d:\d\d/.test(b.megaNext), `megatrenderna visas fel: ${b.megaEvery} / ${b.megaNext}`);
     assert(!b.cioOn && /pausad/.test(b.cioNext), 'pausad CIO-analys visas inte som pausad');
     assert(b.freqMega === 'en gång i veckan' && b.freqCio === 'pausad' && b.freqChat === 'när du kör den', `"Hur ofta" i Vad kostar: ${b.freqMega} / ${b.freqCio} / ${b.freqChat}`);
