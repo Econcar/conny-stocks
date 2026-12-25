@@ -9,6 +9,26 @@ Nyast först. Poster som ångrats stryks inte — de får en rad om vad som ersa
 
 ---
 
+### 2026-12-25 · Rapportradarn, etapp 3: poängen är 50 när inget har hänt, och försämringar drar ner
+
+Varje signal ger 0–25 med 12,5 som neutralt, inte 0. Annars hade ett bolag med sänkta prognoser sett likadant ut som ett
+där inget hänt. **Kostnad:** poängen går inte att läsa som "antal goda tecken", och de flesta bolag hamnar nära 50. Saknas en
+signal räknas snittet av de andra, så ett bolag utan analytiker straffas inte, men det får lättare ytterlighetsvärden.
+
+- **Gränserna för fullt utslag** (2 % av börsvärdet, 20 % ändrad prognos, 0,3 % av börsvärdet, 1,5 procentenheter) är satta ur
+  hur värdena fördelade sig 2026-12-25, utan att titta på kurser. De ändras inte under en rapportsäsong. Ändras de byts
+  `VERSION`, som sparas på varje rad.
+- **Vändningsläget jämför samma kvartal år mot år**, så att säsong inte ser ut som en vändning. Resultatet är EBITDA i procent
+  av börsvärdet, eftersom det även fungerar för förlustbolag. Skillnader i EBITDA är nästan lika med skillnader i
+  rörelseresultat, och nedskrivningar stör inte. Banker och investmentbolag får nettoresultatet.
+- **Kvartalssiffrorna kommer från TradingView:** Yahoo ger bara fem kvartal och saknade ett av dem för två tredjedelar av
+  bolagen. De fyra senaste nettoresultaten stämde för 203 av 213 bolag som gick att jämföra. Börsvärdet tas därifrån av samma skäl.
+- **Insynsaffärer utanför handelsplats räknas inte**, eftersom de ofta är flyttar mellan egna bolag.
+
+A- och B-aktier får varsin rad. Vid utvärderingen ska ett bolag räknas en gång (`raw.lei`).
+
+---
+
 ### 2026-12-25 · Rapportradarn, etapp 2: råvärdena sparas varje natt, utan poäng
 
 Motorn sparar nu prognosändringar, insynsköp och blankning för svenska bolag som rapporterar inom 14 dagar

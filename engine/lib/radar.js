@@ -1,35 +1,53 @@
-// Rapportradarn, etapp 2: samlar råvärdena bakom signalerna för svenska bolag som rapporterar inom
-// 14 dagar, och låser den sista raden före rapporten. Ingen AI inblandad.
+// Rapportradarn: samlar råvärdena bakom signalerna för svenska bolag som rapporterar inom 14 dagar,
+// räknar poängen (lib/radar-score.js) och låser den sista raden före rapporten. Ingen AI inblandad.
 //
-// Poängen räknas inte än (etapp 3). Raderna sparas ändå, eftersom Yahoos prognosändringar inte går att
-// hämta i efterhand. Tabellen: supabase-report-radar.sql. Se docs/beslutslogg.md.
+// Råvärdena sparas tillsammans med poängen, så att den går att räkna om. Tabellen: supabase-report-radar.sql. Se docs/beslutslogg.md.
 
 const { yfetch } = require('./earnings');
 const fi = require('./fi');
 const store = require('./store');
+const { VERSION, scoreRow } = require('./radar-score');
 
-const VERSION = 'insamling-1'; // byts när råvärdena eller poängmodellen ändras
 const WINDOW_DAYS = 14;        // så långt före rapporten börjar bolaget följas
 const INSIDER_DAYS = 90;
 const LOCK_LOOKBACK_DAYS = 10; // så länge försöker motorn låsa efter en missad körning
 const CONCURRENCY = 5;
 
-// ── ISIN ────────────────────────────────────────────────────────────────────
-// Yahoo känner inte till ISIN, och FI:s register har inga tickers. TradingViews skanner har båda.
+// ── TradingView: ISIN och kvartalsresultat ──────────────────────────────────
+// Ett enda anrop ger alla svenska bolag. ISIN behövs för FI:s register, som inte har några tickers (Yahoo
+// känner inte till ISIN). Kvartalsresultaten tas härifrån, eftersom Yahoo bara ger fem kvartal och
+// saknade ett av dem för två tredjedelar av bolagen (2026-12-25).
 const tvToYahoo = (name) => name.replace(/[_. ]/g, '-').toUpperCase() + '.ST'; // VOLV_B → VOLV-B.ST
+const TV_COLUMNS = ['name', 'isin', 'market_cap_basic', 'fiscal_period_end_fq', 'ebitda_fq_h', 'net_income_fq_h'];
+const RESULT_QUARTERS = 8;
 
-async function fetchIsins() {
+// De åtta senaste kvartalen i kronor, nyast först. EBITDA i första hand: nedskrivningar och omvärderade
+// fastigheter syns inte där. Banker och investmentbolag har ingen EBITDA, där används nettoresultatet.
+function parseResult({ fiscal_period_end_fq: end, ebitda_fq_h: ebitda, net_income_fq_h: net }) {
+  for (const [kind, all] of [['ebitda', ebitda], ['nettoresultat', net]]) {
+    const q = (Array.isArray(all) ? all : []).slice(0, RESULT_QUARTERS);
+    if (end && q.length === RESULT_QUARTERS && q.every(Number.isFinite)) {
+      return { kind, end: new Date(end * 1000).toISOString().slice(0, 10), quarters: q.map(Math.round) };
+    }
+  }
+  return null;
+}
+
+// → Map: Yahoo-ticker → { isin, marketCap, result }
+async function fetchListing() {
   const res = await fetch('https://scanner.tradingview.com/sweden/scan', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ columns: ['name', 'isin'], range: [0, 3000] })
+    body: JSON.stringify({ columns: TV_COLUMNS, range: [0, 3000] })
   });
   if (!res.ok) throw new Error(`TradingView HTTP ${res.status}`);
   const out = new Map();
   for (const r of (await res.json()).data || []) {
-    if (r.s.startsWith('OMXSTO:') && r.d[1]) out.set(tvToYahoo(r.d[0]), r.d[1].toUpperCase());
+    if (!r.s.startsWith('OMXSTO:')) continue;
+    const v = Object.fromEntries(TV_COLUMNS.map((c, i) => [c, r.d[i]]));
+    out.set(tvToYahoo(v.name), { isin: v.isin ? v.isin.toUpperCase() : null, marketCap: v.market_cap_basic || null, result: parseResult(v) });
   }
-  if (!out.size) throw new Error('TradingView gav inga ISIN');
+  if (!out.size) throw new Error('TradingView gav inga bolag');
   return out;
 }
 
@@ -146,8 +164,8 @@ async function collect(companies, today) {
       return empty;
     }
   };
-  const [isins, trades, shorts] = await Promise.all([
-    get('isin', fetchIsins, new Map()),
+  const [listing, trades, shorts] = await Promise.all([
+    get('tradingview', fetchListing, null),
     get('insider', () => fi.fetchInsiderTrades(fi.addDays(today, -INSIDER_DAYS), today), null),
     get('short', fi.fetchShorts, null)
   ]);
@@ -170,23 +188,29 @@ async function collect(companies, today) {
 
   const from = fi.addDays(today, -INSIDER_DAYS);
   const rows = companies.map((c) => {
-    const company = { name: c.name, isin: isins.get(c.ticker) || null };
+    const tv = (listing && listing.get(c.ticker)) || {};
+    const company = { name: c.name, isin: tv.isin || null };
     const lei = findLei(company, trades || [], shorts ? shorts.aggregate : []);
     const missing = [];
     if (noEstimate.has(c.ticker)) missing.push('estimates');
+    if (!listing) missing.push('result');
     if (!trades) missing.push('insider');
     if (!shorts) missing.push('short');
-    return {
+    const row = {
       ticker: c.ticker, as_of: today, report_date: c.report_date, estimate: c.estimate === true,
-      name: c.name || '', market_cap: c.market_cap == null ? null : c.market_cap, version: VERSION,
+      name: c.name || '',
+      market_cap: tv.marketCap || c.market_cap || null, // Yahoo saknar det för några (ASSA-B) och räknar ibland bara ett aktieslag (CORE-A)
+      version: VERSION,
       raw: {
         isin: company.isin, lei,
+        result: tv.result || null,
         estimates: estimates.get(c.ticker) || null,
         insider: trades ? insiderSummary(company, lei, trades, fx, from) : null,
         short: shorts ? shortSummary(company, lei, shorts, today) : null,
         missing // källor som inte gick att hämta. null utan att stå här = källan har inget om bolaget
       }
     };
+    return { ...row, ...scoreRow(row) };
   });
   return { rows, failed: [...failed] };
 }
@@ -233,12 +257,12 @@ async function runReportRadar({ now = new Date() } = {}) {
   if (!companies.length) return { companies: 0, written: 0, locked: lockedCount, failed: [] };
   const { rows, failed } = await collect(companies, today);
   const count = (f) => rows.filter(f).length;
-  console.log(`  Rapportradar: prognoser för ${count((r) => r.raw.estimates)} av ${rows.length}, insynsaffärer i ${count((r) => r.raw.insider && r.raw.insider.buys + r.raw.insider.sells)}, blankning i ${count((r) => r.raw.short && (r.raw.short.now || r.raw.short.d60 || r.raw.short.total))}, ${count((r) => !r.raw.isin)} utan ISIN.`);
+  console.log(`  Rapportradar: poäng för ${count((r) => r.score != null)}, kvartalsresultat för ${count((r) => r.raw.result)}, prognoser för ${count((r) => r.raw.estimates)} av ${rows.length}, insynsaffärer i ${count((r) => r.raw.insider && r.raw.insider.buys + r.raw.insider.sells)}, blankning i ${count((r) => r.raw.short && (r.raw.short.now || r.raw.short.d60 || r.raw.short.total))}, ${count((r) => !r.raw.isin)} utan ISIN.`);
   const written = await store.upsertRadarRows(rows);
   return { companies: companies.length, written, locked: lockedCount, failed };
 }
 
 module.exports = {
   runReportRadar, collect,
-  parseEstimates, tvToYahoo, findLei, insiderSummary, shortSummary, pickCompanies, pickLocks // för enhetstest
+  parseEstimates, parseResult, tvToYahoo, findLei, insiderSummary, shortSummary, pickCompanies, pickLocks // för enhetstest
 };

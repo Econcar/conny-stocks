@@ -1,6 +1,6 @@
 -- ════════════════════════════════════════════════════════════════
 -- Rapportradarn: poäng före rapporten och utfall efter (kör i Supabase → SQL Editor)
--- Fylls av motorn varje natt (engine/lib/radar.js). Poängen (s_* och score) är tom till etapp 3. Se docs/beslutslogg.md.
+-- Fylls av motorn varje natt (engine/lib/radar.js, poängen i engine/lib/radar-score.js). Se docs/beslutslogg.md.
 -- Skriptet är idempotent – går att köra om utan fel, och inget data försvinner.
 -- ════════════════════════════════════════════════════════════════
 
@@ -13,7 +13,7 @@ create table if not exists public.report_radar (
   estimate      boolean     not null default false, -- Yahoos datum är en uppskattning
   name          text        not null default '',
   market_cap    numeric,
-  -- Signalerna, 0–25 var. null = data saknas (är inte samma sak som 0).
+  -- Signalerna, 0–25 var, 12,5 = neutralt. null = data saknas (är inte samma sak som 0).
   s_turnaround  numeric check (s_turnaround between 0 and 25),  -- vändningsläge
   s_estimates   numeric check (s_estimates  between 0 and 25),  -- prognosändringar
   s_insider     numeric check (s_insider    between 0 and 25),  -- insynsköp
