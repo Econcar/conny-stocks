@@ -26,7 +26,9 @@ const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML,
 // Summan styr både antal anrop och hur komplett kalendern blir.
 const UNIVERSE = [
   { region: 'us', want: 500 },
-  { region: 'se', want: 400 },
+  // Sverige: hela huvudlistan ska med, även de minsta bolagen. Med 400 saknades ungefär vart
+  // sjätte, och ett passerat rapportdatum som inte sparats går inte att hämta igen.
+  { region: 'se', want: 800 },
   { region: 'no', want: 150 }, { region: 'dk', want: 150 }, { region: 'fi', want: 150 },
   { region: 'de', want: 150 }, { region: 'fr', want: 120 }, { region: 'nl', want: 100 },
   { region: 'gb', want: 150 }, { region: 'ch', want: 100 }, { region: 'it', want: 100 },
@@ -64,6 +66,14 @@ function dedupeCompanies(rows) {
   }
   return out;
 }
+
+// Passerade rapporter sparas i 35 dagar, men svenska (.ST) för gott: rapportradarn ska kunna
+// följas upp över flera säsonger. Yahoo ger ibland datum långt bak i tiden (t.ex. 2019). De får
+// aldrig skrivas, eftersom ingen rensning tar bort dem för svenska bolag.
+const PAST_KEEP_DAYS = 35;
+const KEEP_PAST_SUFFIX = '.ST';
+const pastCutoff = (nowMs = Date.now()) => new Date(nowMs - PAST_KEEP_DAYS * 86400000).toISOString().slice(0, 10);
+const isStaleDate = (reportDate, cutoff) => reportDate < cutoff;
 
 let auth = null;
 async function getAuth(force) {
@@ -164,7 +174,8 @@ async function runEarningsCalendar({ dry = false } = {}) {
 
   // 2) Rapportdatum, 50 åt gången
   const rows = [];
-  let missing = 0;
+  const cutoff = pastCutoff();
+  let missing = 0, stale = 0;
   for (let i = 0; i < tickers.length; i += 50) {
     const chunk = tickers.slice(i, i + 50);
     try {
@@ -172,31 +183,32 @@ async function runEarningsCalendar({ dry = false } = {}) {
       for (const t of chunk) {
         const d = dates.get(t);
         if (!d) { missing++; continue; }
+        if (isStaleDate(d.report_date, cutoff)) { stale++; continue; }
         rows.push({ ...byTicker.get(t), ...d, updated_at: new Date().toISOString() });
       }
     } catch (err) {
       console.error(`  rapportdatum ${i}–${i + chunk.length}: ${err.message}`);
     }
   }
-  console.log(`Rapportdatum: ${rows.length} hittade, ${missing} bolag saknar datum hos Yahoo.`);
+  console.log(`Rapportdatum: ${rows.length} hittade, ${missing} bolag saknar datum hos Yahoo, ${stale} har bara ett gammalt.`);
 
   if (dry) {
     console.log('  (dry) skriver inte. Exempel:', JSON.stringify(rows.slice(0, 3), null, 1));
     return { universe: tickers.length, written: 0, missing };
   }
 
-  // 3) Skriv, och rensa: passerade rapporter äldre än 35 dagar (håller "senaste
-  //    veckan/månaden" men slänger gammalt + Yahoos trasiga historiska datum), samt
+  // 3) Skriv, och rensa: utländska passerade rapporter äldre än 35 dagar, samt
   //    framtida rader för bolag som inte längre är i universumet (>14 dygn utan uppdatering).
   await ensureEarningsSchema();
   let written = 0;
   for (let i = 0; i < rows.length; i += 500) written += await upsertEarnings(rows.slice(i, i + 500));
   await pruneEarnings({
-    pastCutoffDate: new Date(Date.now() - 35 * 86400000).toISOString().slice(0, 10),
+    pastCutoffDate: cutoff,
+    keepPastSuffix: KEEP_PAST_SUFFIX,
     staleBeforeIso: new Date(Date.now() - 14 * 86400000).toISOString()
   });
   return { universe: tickers.length, written, missing };
 }
 
-// dedupeCompanies och TRADABLE exporteras för enhetstest (test/engine-earnings.test.mjs).
-module.exports = { runEarningsCalendar, dedupeCompanies, TRADABLE };
+// dedupeCompanies, TRADABLE, pastCutoff och isStaleDate exporteras för enhetstest (test/engine-earnings.test.mjs).
+module.exports = { runEarningsCalendar, dedupeCompanies, TRADABLE, pastCutoff, isStaleDate };

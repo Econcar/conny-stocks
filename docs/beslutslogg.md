@@ -9,6 +9,22 @@ Nyast först. Poster som ångrats stryks inte — de får en rad om vad som ersa
 
 ---
 
+### 2026-12-25 · Rapportradarn, etapp 1: svenska rapportdatum sparas för gott, och poängen får en egen tabell
+
+Rapportradarn ska ge svenska bolag en poäng före rapporten och sedan mäta om poängen sa något. Det kräver historik, och
+motorn slängde passerade rapportdatum efter 35 dagar. Svenska rader (`.ST`) rensas därför inte längre. I stället skrivs
+Yahoos trasiga, gamla datum aldrig, för alla marknader. Det svenska universumet är också större (800 i stället för 400),
+eftersom ungefär vart sjätte bolag på huvudlistan annars saknades. **Kostnad:** fler små svenska bolag i rapportkalendern,
+och kalendern läses sidvis eftersom Supabase normalt ger högst 1 000 rader per fråga. Flyttar Yahoo ett uppskattat datum
+kan den gamla raden bli kvar som passerad. En sådan känns igen på att `updated_at` är äldre än rapportdagen.
+
+`report_radar` (`supabase-report-radar.sql`) har en rad per bolag och dag, inte en per rapport: rapportdatum flyttas, och
+det ska gå att se vad radarn sa vid varje tillfälle. Den sista raden före rapporten låses (`locked_at`), och en trigger i
+databasen vägrar sedan ändra allt utom utfallet. Annars kunde en senare körning skriva om poängen med facit i hand.
+Tabellen är tom tills etapp 2, och inget i appen läser den än.
+
+---
+
 ### 2026-12-25 · Opus 5.6 och Sonnet 5.6 läggs in, och standardmodellerna byts till de nyaste
 
 Standardmodellerna var Haiku 4.5 och Sonnet 5, och de gällde för analyser utan eget val. Nu är de Haiku 5.5 och
