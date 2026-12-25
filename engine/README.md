@@ -118,7 +118,8 @@ Lägg in dessa som **repo-secrets** (Settings → Secrets and variables → Acti
   ticker via `v7/quote`. Sparas i `earnings_calendar` (kräver `../supabase-earnings.sql`), en
   rad per (ticker, rapportdatum) så att **passerade** rapporter ligger kvar i stället för att
   skrivas över av nästa kvartals datum. Ingen AI inblandad. Rensning: passerade rader >35 dygn
-  och framtida rader >14 dygn utan uppdatering (= ur universumet). Kör enbart den med
+  (svenska, `.ST`, sparas för gott – rapportradarn behöver historiken) och framtida rader >14 dygn
+  utan uppdatering (= ur universumet). Kör enbart den med
   `node engine/run.js --earnings-only` (lägg till `--dry` för att bara se resultatet).
   Skälet till att detta ligger i motorn: Yahoos egen kalender-endpoint är nästan tom
   (601 rader ≈ 22 unika bolag på ett år, inga nordiska) – se `../docs/beslutslogg.md`.

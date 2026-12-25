@@ -181,14 +181,21 @@ async function renderEarnings(){
 // för gles. Se docs/beslutslogg.md.
 async function fetchEarningsFromDb(fromMs, toMs){
   if(!cloudEnabled || !sb) return null;
-  const { data, error } = await sb.from('earnings_calendar')
-    .select('ticker,name,market,report_date,report_at,estimate')
-    .gte('report_date', new Date(fromMs).toISOString().slice(0, 10))
-    .lt('report_date', new Date(toMs).toISOString().slice(0, 10))
-    .order('report_date', { ascending: true })
-    .limit(2000);
-  if(error) throw new Error(error.message);
-  return (data || []).map(r => ({
+  // Supabase ger normalt högst 1 000 rader per fråga, oavsett limit. Läs därför sidvis,
+  // med ticker som andra sortering så att ingen rad hoppar mellan sidorna.
+  const PAGE = 1000, MAX_PAGES = 5, data = [];
+  for(let page = 0; page < MAX_PAGES; page++){
+    const { data: part, error } = await sb.from('earnings_calendar')
+      .select('ticker,name,market,report_date,report_at,estimate')
+      .gte('report_date', new Date(fromMs).toISOString().slice(0, 10))
+      .lt('report_date', new Date(toMs).toISOString().slice(0, 10))
+      .order('report_date', { ascending: true }).order('ticker', { ascending: true })
+      .range(page * PAGE, (page + 1) * PAGE - 1);
+    if(error) throw new Error(error.message);
+    data.push(...(part || []));
+    if(!part || part.length < PAGE) break;
+  }
+  return data.map(r => ({
     ticker: r.ticker, name: r.name || r.ticker,
     date: new Date(r.report_at || (r.report_date + 'T12:00:00Z')),
     when: '', eps: null, epsActual: null, surprise: null,

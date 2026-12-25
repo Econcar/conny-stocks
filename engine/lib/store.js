@@ -252,10 +252,10 @@ async function earningsTableExists() {
 
 // Två sorters bortrensning:
 //  1) Passerade rapporter äldre än `pastCutoffDate` (håller "senaste veckan/månaden"
-//     men slänger gammalt – och Yahoos trasiga datum långt bak i tiden, t.ex. 2019).
+//     men slänger gammalt). Tickers som slutar på `keepPastSuffix` behålls för gott.
 //  2) FRAMTIDA rader som inte skrivits om sedan `staleBeforeIso` = bolag som fallit ur
 //     universumet (passerade rader rör vi inte här – deras updated_at fryser med flit).
-async function pruneEarnings({ pastCutoffDate, staleBeforeIso }) {
+async function pruneEarnings({ pastCutoffDate, staleBeforeIso, keepPastSuffix }) {
   if (!SUPABASE_URL || !SERVICE_KEY) {
     throw new Error('Saknar SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY i miljön');
   }
@@ -265,7 +265,10 @@ async function pruneEarnings({ pastCutoffDate, staleBeforeIso }) {
     });
     if (!res.ok) throw new Error(`Supabase-rensning (earnings_calendar) misslyckades (${res.status}): ${await res.text()}`);
   };
-  if (pastCutoffDate) await del(`report_date=lt.${encodeURIComponent(pastCutoffDate)}`);
+  if (pastCutoffDate) {
+    const keep = keepPastSuffix ? `&ticker=not.like.${encodeURIComponent('*' + keepPastSuffix)}` : '';
+    await del(`report_date=lt.${encodeURIComponent(pastCutoffDate)}${keep}`);
+  }
   if (staleBeforeIso) await del(`report_date=gte.${encodeURIComponent(new Date().toISOString().slice(0, 10))}&updated_at=lt.${encodeURIComponent(staleBeforeIso)}`);
   return true;
 }
