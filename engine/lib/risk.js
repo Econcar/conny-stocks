@@ -68,6 +68,7 @@ async function runRiskAnalysis() {
   // upp taket och texten kapades mitt i en mening varje dag. 4096 ger gott om rum,
   // och effort "medium" håller tankebudgeten nere för en så här kort sammanfattning.
   const { text, model } = await synthesize(prompt, { maxTokens: 4096, effort: 'medium', context: 'engine-risk' });
+  if (!text) throw new Error('tomt svar – dagens analys sparas inte, den förra ligger kvar');
   const date = new Date().toISOString().slice(0, 10);
   await upsertRiskAnalysis({ date, analysis: text, snapshot: bySym, model });
   return { date, model, indicators: Object.keys(bySym).length };

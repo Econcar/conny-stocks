@@ -9,7 +9,7 @@
 // standardmodellerna nedan och miljövariablerna.
 
 const { ANALYSIS_TOOL, DEEP_ANALYSIS_TOOL } = require('./schema');
-const { aiCostUsd, aiPriceKnown, aiRequestOptions, aiMaxTokens } = require('../../shared/ai-models');
+const { aiCostUsd, aiPriceKnown, aiRequestOptions, aiMaxTokens, aiAnalysis, aiEffortOptions } = require('../../shared/ai-models');
 const { recordAiUsage } = require('./store');
 
 // Priser och kostnadsberäkning: shared/ai-models.js (samma som appen).
@@ -20,10 +20,13 @@ let modelChoices = {};
 function setModelChoices(choices) { modelChoices = choices || {}; }
 const CTX_JOB = { 'engine-triage': 'news', 'engine-deep': 'deep', 'engine-risk': 'risk',
   'engine-cio': 'cio', 'engine-megatrends': 'megatrends', 'engine-discovery': 'discovery' };
-// → { model, effort }: användarens val om det finns, annars anroparens standard.
+// → { model, effort }: användarens val om det finns, annars anroparens modell och katalogens tankenivå.
 function pickModel(context, model, effort) {
   const c = modelChoices[CTX_JOB[context]];
-  return c && c.chosen ? { model: c.model, effort: c.effort } : { model, effort: effort || null };
+  if (c && c.chosen) return { model: c.model, effort: c.effort };
+  const a = aiAnalysis(CTX_JOB[context]);
+  const want = effort || (a && a.effort);
+  return { model, effort: aiEffortOptions(model).includes(want) ? want : null };
 }
 
 // Varna en gång per okänd modell så att pristabellen kan uppdateras. Kostnaden
@@ -75,10 +78,10 @@ async function apiFailure(model, res) {
   if (/credit balance is too low/i.test(detail)) { creditsOut = true; throw new Error(CREDITS_OUT); }
   throw new Error(`Anthropic-anrop (${model}) misslyckades (${res.status}): ${detail}`);
 }
-const TRIAGE_MODEL = process.env.ENGINE_TRIAGE_MODEL || 'claude-haiku-4-5';
-// Sonnet 5 för djupanalys/risk/megatrender – Opus-nära kvalitet till Sonnet-pris.
-// Sätt ENGINE_DEEP_MODEL=claude-opus-4-8 (dyrare) eller claude-sonnet-4-6 (äldre) för att byta.
-const DEEP_MODEL = process.env.ENGINE_DEEP_MODEL || 'claude-sonnet-5';
+const TRIAGE_MODEL = process.env.ENGINE_TRIAGE_MODEL || aiAnalysis('news').model;
+// Djupanalys/risk/megatrender. Standarden står i shared/ai-models.js (AI_ANALYSES).
+// Sätt ENGINE_DEEP_MODEL=claude-opus-5-6 (dyrare) för att byta.
+const DEEP_MODEL = process.env.ENGINE_DEEP_MODEL || aiAnalysis('deep').model;
 
 // Fasta instruktioner – ligger först med cache_control så de cachas mellan anrop.
 const TRIAGE_SYSTEM = [
@@ -161,7 +164,7 @@ function analyze(doc) {
   return runAnalysis(doc, { model: TRIAGE_MODEL, system: TRIAGE_SYSTEM, tool: ANALYSIS_TOOL, maxTokens: 1024, context: 'engine-triage' });
 }
 
-// Steg 2 – djupanalys (Opus), bara på materiellt flaggade dokument.
+// Steg 2 – djupanalys (Sonnet), bara på materiellt flaggade dokument.
 function deepAnalyze(doc) {
   return runAnalysis(doc, { model: DEEP_MODEL, system: DEEP_SYSTEM, tool: DEEP_ANALYSIS_TOOL, maxTokens: 1536, context: 'engine-deep' });
 }
@@ -244,7 +247,7 @@ async function readMessageStream(res) {
   return { text, tool, usage, stop_reason, error };
 }
 
-// Generiskt structured-output-anrop: tvingar ett verktyg och returnerar dess input.
+// Generiskt structured-output-anrop: ber om (eller tvingar) ett verktyg och returnerar dess input.
 async function extract(prompt, tool, opts = {}) {
   assertReady();
   const { model, effort } = pickModel(opts.context, opts.model || process.env.ENGINE_DISCOVERY_MODEL || DEEP_MODEL, opts.effort);
@@ -252,7 +255,8 @@ async function extract(prompt, tool, opts = {}) {
   const data = await streamMessage(opts.context || 'engine-extract', {
     model, max_tokens: maxTokens,
     tools: [tool], ...aiRequestOptions(model, effort, { forcedTool: tool.name }),
-    messages: [{ role: 'user', content: prompt }]
+    // De nya modellerna går inte att tvinga till verktyget (tool_choice auto), så prompten måste säga det.
+    messages: [{ role: 'user', content: `${prompt}\n\nSvara ALLTID genom att anropa verktyget ${tool.name}.` }]
   });
   const kapat = data.stop_reason === 'max_tokens' ? `svaret kapades av längdgränsen (${maxTokens} tokens)` : null;
   if (!data.tool) throw new Error(kapat || 'Inget tool_use-svar');

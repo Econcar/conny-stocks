@@ -29,7 +29,7 @@ test('priser: Sonnet 5 $2/$10, billigare cache på Opus 5.5, Haiku 5.5 dyrare ö
 
 test('tvingat verktyg bara där API:et tillåter det', () => {
   assert.deepEqual(M.aiRequestOptions('claude-sonnet-5', null, { forcedTool: 't' }).tool_choice, { type: 'tool', name: 't' });
-  for (const id of ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-fable-5-2', 'claude-haiku-5-5'])
+  for (const id of ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-fable-5-2', 'claude-haiku-5-5'])
     assert.deepEqual(M.aiRequestOptions(id, null, { forcedTool: 't' }).tool_choice, { type: 'auto' }, id);
 });
 
@@ -62,8 +62,8 @@ test('max_tokens: Extra hög och Max får dubbla utrymmet, aldrig mer än modell
 
 test('val: standard, eget val, ogiltigt val faller tillbaka', () => {
   const def = M.aiChoicesMerge(null);
-  assert.deepEqual(def.news, { model: 'claude-haiku-4-5', effort: null, chosen: false });
-  assert.deepEqual(def.cio, { model: 'claude-sonnet-5', effort: 'medium', chosen: false });
+  assert.deepEqual(def.news, { model: 'claude-haiku-5-5', effort: 'low', chosen: false });
+  assert.deepEqual(def.cio, { model: 'claude-sonnet-5-6', effort: 'medium', chosen: false });
   const c = M.aiChoicesMerge([
     { id: 'news', model: 'claude-haiku-5-5', effort: 'low' },
     { id: 'cio', model: 'claude-opus-5-5', effort: null },          // standardnivå för Opus 5.5
@@ -73,7 +73,7 @@ test('val: standard, eget val, ogiltigt val faller tillbaka', () => {
   ]);
   assert.deepEqual(c.news, { model: 'claude-haiku-5-5', effort: 'low', chosen: true });
   assert.deepEqual(c.cio, { model: 'claude-opus-5-5', effort: null, chosen: true });
-  assert.equal(c.risk.model, 'claude-sonnet-5');
+  assert.equal(c.risk.model, 'claude-sonnet-5-6');
   assert.deepEqual(c.deep, { model: 'claude-sonnet-4-6', effort: null, chosen: true });
 });
 
@@ -93,6 +93,14 @@ test('motorn: appens val går före standardmodellen', () => {
   assert.deepEqual(pickModel('engine-triage', 'claude-haiku-4-5'), { model: 'claude-haiku-5-5', effort: 'low' });
   assert.deepEqual(pickModel('engine-risk', 'claude-sonnet-5', 'medium'), { model: 'claude-sonnet-5', effort: 'medium' });
   setModelChoices({});
+});
+
+test('motorn: utan eget val gäller katalogens modell och tankenivå', () => {
+  const { pickModel, TRIAGE_MODEL, DEEP_MODEL } = require('../engine/lib/anthropic.js');
+  const { CIO_MODEL } = require('../shared/cio.js');
+  const model = { news: TRIAGE_MODEL, cio: CIO_MODEL };
+  for (const a of M.AI_ANALYSES.filter(x => x.where === 'motor'))
+    assert.deepEqual(pickModel(a.ctx, model[a.id] || DEEP_MODEL), { model: a.model, effort: a.effort }, a.id);
 });
 
 // 2026-12-07: ett val gjort innan kolumnerna fanns låg bara i webbläsaren – appen visade

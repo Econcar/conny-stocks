@@ -5,7 +5,7 @@
 // ställa in. Ändra här – inte i varje fil. Ren JS utan beroenden.
 //
 // Priser: USD per 1M tokens, Anthropics prislista (platform.claude.com/docs/en/about-claude/pricing,
-// kontrollerad 2026-12-05). cacheRead = multiplikator på in-priset för cache-träffar.
+// kontrollerad 2026-12-25). cacheRead = multiplikator på in-priset för cache-träffar.
 // Cache-skapande (5 min) är 1,25× för alla. Webbsök $10 per 1 000 sökningar.
 
 const AI_MODELS = [
@@ -20,31 +20,41 @@ const AI_MODELS = [
     quality: 2, speed: 5,
     desc: 'Äldre lilla modellen. Tänker inte och kan inte ställas in. Haiku 5.5 är bättre och tio gånger billigare.',
     bestFor: 'Inget som Haiku 5.5 inte gör bättre.' },
-  { id: 'claude-sonnet-5-5', name: 'Sonnet 5.5', family: 'Sonnet', newTokenizer: true, in: 2,    out: 10,   cacheRead: 0.05,
+  { id: 'claude-sonnet-5-6', name: 'Sonnet 5.6', family: 'Sonnet', newTokenizer: true, in: 2,    out: 10,   cacheRead: 0.05,
+    efforts: ['low', 'medium', 'high', 'xhigh', 'max'], defaultEffort: 'medium', thinking: 'always', forcedTool: false,
+    quality: 4, speed: 4,
+    desc: 'Nyaste mellanmodellen – appens standard. Samma pris som Sonnet 5.5, med kunskap till oktober 2026.',
+    bestFor: 'Det mesta: analyser, sammanvägningar, triage med resonemang. Bra standardval.' },
+  { id: 'claude-sonnet-5-5', name: 'Sonnet 5.5', family: 'Sonnet', newTokenizer: true, in: 2,    out: 10,   cacheRead: 0.05, legacy: true,
     efforts: ['low', 'medium', 'high', 'xhigh', 'max'], defaultEffort: 'high', thinking: 'default', forcedTool: false,
     quality: 4, speed: 4,
-    desc: 'Nyaste mellanmodellen. Samma pris som Sonnet 5 men vassare, och billigare cache.',
-    bestFor: 'Det mesta: analyser, sammanvägningar, triage med resonemang. Bra standardval.' },
-  { id: 'claude-sonnet-5',   name: 'Sonnet 5',   family: 'Sonnet', newTokenizer: true, in: 2,    out: 10,   cacheRead: 0.1,
+    desc: 'Förra mellanmodellen. Sonnet 5.6 har ersatt den till samma pris.',
+    bestFor: 'Samma som Sonnet 5.6 – finns kvar för jämförelse.' },
+  { id: 'claude-sonnet-5',   name: 'Sonnet 5',   family: 'Sonnet', newTokenizer: true, in: 2,    out: 10,   cacheRead: 0.1, legacy: true,
     efforts: ['low', 'medium', 'high', 'xhigh', 'max'], defaultEffort: 'high', thinking: 'default', forcedTool: true,
     quality: 4, speed: 4,
-    desc: 'Förra mellanmodellen – appens standard hittills. Stabil och prisvärd.',
-    bestFor: 'Samma som Sonnet 5.5; byt när du vill testa den nya.' },
+    desc: 'Äldre mellanmodell, appens standard till december 2026. Samma pris som Sonnet 5.6 men dyrare cache.',
+    bestFor: 'Inget längre – finns kvar för jämförelse.' },
   { id: 'claude-sonnet-4-6', name: 'Sonnet 4.6', family: 'Sonnet', newTokenizer: false, in: 3,    out: 15,   cacheRead: 0.1, legacy: true,
     efforts: ['low', 'medium', 'high', 'max'], defaultEffort: 'high', thinking: 'explicit', forcedTool: true,
     quality: 3, speed: 4,
-    desc: 'Äldre generation. Dyrare än Sonnet 5/5.5 och sämre.',
+    desc: 'Äldre generation. Dyrare än de nyare Sonnet-modellerna och sämre.',
     bestFor: 'Inget längre – finns kvar för jämförelse.' },
-  { id: 'claude-opus-5-5',   name: 'Opus 5.5',   family: 'Opus', newTokenizer: true,   in: 4,    out: 20,   cacheRead: 0.05,
+  { id: 'claude-opus-5-6',   name: 'Opus 5.6',   family: 'Opus', newTokenizer: true,   in: 4,    out: 20,   cacheRead: 0.05,
     efforts: ['low', 'medium', 'high', 'xhigh', 'max'], defaultEffort: 'medium', thinking: 'always', forcedTool: false,
     quality: 5, speed: 3,
-    desc: 'Nyaste stora modellen. Djupare resonemang än Sonnet, dubbla priset. Billigare än Opus 4.8.',
+    desc: 'Nyaste stora modellen. Djupare resonemang än Sonnet, dubbla priset. Samma pris som Opus 5.5, med kunskap till oktober 2026.',
     bestFor: 'Beslut där kvaliteten väger tyngst: portföljgenomlysning, institutionell djupanalys, CIO-analys.' },
+  { id: 'claude-opus-5-5',   name: 'Opus 5.5',   family: 'Opus', newTokenizer: true,   in: 4,    out: 20,   cacheRead: 0.05, legacy: true,
+    efforts: ['low', 'medium', 'high', 'xhigh', 'max'], defaultEffort: 'medium', thinking: 'always', forcedTool: false,
+    quality: 5, speed: 3,
+    desc: 'Förra stora modellen. Opus 5.6 har ersatt den till samma pris.',
+    bestFor: 'Samma som Opus 5.6 – finns kvar för jämförelse.' },
   { id: 'claude-opus-4-8',   name: 'Opus 4.8',   family: 'Opus', newTokenizer: true,   in: 5,    out: 25,   cacheRead: 0.1, legacy: true,
     efforts: ['low', 'medium', 'high', 'xhigh', 'max'], defaultEffort: 'high', thinking: 'explicit', forcedTool: true,
     quality: 4, speed: 3,
-    desc: 'Förra stora modellen. Opus 5.5 är bättre och billigare.',
-    bestFor: 'Inget som Opus 5.5 inte gör bättre.' },
+    desc: 'Äldre stor modell. Opus 5.6 är bättre och billigare.',
+    bestFor: 'Inget som Opus 5.6 inte gör bättre.' },
   { id: 'claude-fable-5-2',  name: 'Fable 5.2',  family: 'Fable', newTokenizer: true,  in: 8,    out: 40,   cacheRead: 0.025,
     efforts: ['low', 'medium', 'high', 'xhigh', 'max'], defaultEffort: 'high', thinking: 'always', forcedTool: false,
     quality: 5, speed: 1,
@@ -74,8 +84,8 @@ const AI_EFFORT_LABELS = { low: 'Låg', medium: 'Medel', high: 'Hög', xhigh: 'E
 //   'default'  – tänker adaptivt som standard
 //   'always'   – tänker alltid, kan inte stängas av
 // newTokenizer: Claude 4.7 och senare räknar ~30 % fler tokens för samma text (påverkar kostnadsjämförelser).
-// forcedTool: tillåter tool_choice {type:'tool'} – Opus 5.5, Sonnet 5.5 och Fable 5.2 svarar 400.
-// Haiku 5.5 räknas som false av försiktighet (tänker som standard, ej provkört med tvingat verktyg).
+// forcedTool: tillåter tool_choice {type:'tool'} – Opus 5.5/5.6, Sonnet 5.5/5.6 och Fable 5.2 svarar 400.
+// Haiku 5.5 tar tvingat verktyg men hoppar då över tänkandet, därför false: 'auto' låter den tänka först.
 // maxOut: högsta max_tokens API:et tar emot, när det är lägre än AI_MAX_OUTPUT.
 
 function aiModel(id) { return AI_MODELS.find(m => m.id === id) || null; }
@@ -140,43 +150,43 @@ function aiMaxTokens(id, base, effort) {
 
 // ── Analyserna som går att ställa in ─────────────────────────────────────────────
 // id = raden i engine_settings (motorns jobb använder samma id som schemat).
-// ctx = context i ai_usage (för kostnad per körning). model/effort = dagens standard (null
+// ctx = context i ai_usage (för kostnad per körning). model/effort = standard, även för motorn (null
 // effort = modellens eget standardläge). rec = rekommendation i guiden.
 const AI_ANALYSES = [
-  { id: 'news',       where: 'motor', label: 'Nyhetstriage',      ctx: 'engine-triage',     model: 'claude-haiku-4-5', effort: null,
+  { id: 'news',       where: 'motor', label: 'Nyhetstriage',      ctx: 'engine-triage',     model: 'claude-haiku-5-5', effort: 'low',
     desc: 'Sållar varje dags nyheter och rapporter (ofta 50–100 dokument).',
     rec: { model: 'claude-haiku-5-5', effort: 'low', why: 'Många enkla bedömningar – billigast möjliga som ändå tänker.' } },
-  { id: 'deep',       where: 'motor', label: 'Djupanalys av nyheter', ctx: 'engine-deep',   model: 'claude-sonnet-5',  effort: null,
+  { id: 'deep',       where: 'motor', label: 'Djupanalys av nyheter', ctx: 'engine-deep',   model: 'claude-sonnet-5-6',  effort: 'medium',
     desc: 'De viktigaste nyheterna (max 10/dag) med mekanism och tidshorisont.',
-    rec: { model: 'claude-sonnet-5-5', effort: 'medium', why: 'Kräver resonemang men är korta svar.' } },
-  { id: 'risk',       where: 'motor', label: 'Riskbarometer',     ctx: 'engine-risk',       model: 'claude-sonnet-5',  effort: 'medium',
+    rec: { model: 'claude-sonnet-5-6', effort: 'medium', why: 'Kräver resonemang men är korta svar.' } },
+  { id: 'risk',       where: 'motor', label: 'Riskbarometer',     ctx: 'engine-risk',       model: 'claude-sonnet-5-6',  effort: 'medium',
     desc: 'Daglig sammanvägning av riskindikatorerna.',
-    rec: { model: 'claude-sonnet-5-5', effort: 'medium', why: 'Kort sammanfattning av siffror – Sonnet räcker gott.' } },
-  { id: 'cio',        where: 'motor', label: 'CIO-analys (daglig)', ctx: 'engine-cio',      model: 'claude-sonnet-5',  effort: 'medium',
+    rec: { model: 'claude-sonnet-5-6', effort: 'medium', why: 'Kort sammanfattning av siffror – Sonnet räcker gott.' } },
+  { id: 'cio',        where: 'motor', label: 'CIO-analys (daglig)', ctx: 'engine-cio',      model: 'claude-sonnet-5-6',  effort: 'medium',
     desc: 'Motorns dagliga taktiska allokering.',
-    rec: { model: 'claude-sonnet-5-5', effort: 'high', why: 'Lång analys som styr resten – mer tänkande lönar sig, Opus 5.5 dubblar kostnaden.' } },
-  { id: 'megatrends', where: 'motor', label: 'Megatrender',       ctx: 'engine-megatrends', model: 'claude-sonnet-5',  effort: null,
+    rec: { model: 'claude-sonnet-5-6', effort: 'high', why: 'Lång analys som styr resten – mer tänkande lönar sig, Opus 5.6 dubblar kostnaden.' } },
+  { id: 'megatrends', where: 'motor', label: 'Megatrender',       ctx: 'engine-megatrends', model: 'claude-sonnet-5-6',  effort: 'high',
     desc: 'Temaanalyser med påverkade bolag (normalt en gång i veckan).',
-    rec: { model: 'claude-opus-5-5', effort: 'high', why: 'Körs sällan, så djupare analys kostar lite per månad.' } },
-  { id: 'discovery',  where: 'motor', label: 'Trendspaning',      ctx: 'engine-discovery',  model: 'claude-sonnet-5',  effort: null,
+    rec: { model: 'claude-opus-5-6', effort: 'high', why: 'Körs sällan, så djupare analys kostar lite per månad.' } },
+  { id: 'discovery',  where: 'motor', label: 'Trendspaning',      ctx: 'engine-discovery',  model: 'claude-sonnet-5-6',  effort: 'medium',
     desc: 'Föreslår nya teman att bevaka (en gång i veckan).',
-    rec: { model: 'claude-sonnet-5-5', effort: 'medium', why: 'Idégenerering – mellanmodellen räcker.' } },
-  { id: 'app-cio',    where: 'app',   label: 'CIO-analys (knappen)', ctx: 'cio',            model: 'claude-sonnet-5',  effort: 'high',
+    rec: { model: 'claude-sonnet-5-6', effort: 'medium', why: 'Idégenerering – mellanmodellen räcker.' } },
+  { id: 'app-cio',    where: 'app',   label: 'CIO-analys (knappen)', ctx: 'cio',            model: 'claude-sonnet-5-6',  effort: 'high',
     desc: '✦ Kör CIO-analys på Översikt.',
-    rec: { model: 'claude-opus-5-5', effort: 'high', why: 'Körs när du vill ha en skarp vy – värt den bästa resonerande modellen.' } },
-  { id: 'app-portfolio', where: 'app', label: 'Portföljgenomlysning', ctx: 'portfolio_review', model: 'claude-sonnet-5', effort: 'high',
+    rec: { model: 'claude-opus-5-6', effort: 'high', why: 'Körs när du vill ha en skarp vy – värt den bästa resonerande modellen.' } },
+  { id: 'app-portfolio', where: 'app', label: 'Portföljgenomlysning', ctx: 'portfolio_review', model: 'claude-sonnet-5-6', effort: 'high',
     desc: 'Sälj/köp/behåll för dina innehav mot CIO-analysen.',
-    rec: { model: 'claude-opus-5-5', effort: 'high', why: 'Rör dina pengar direkt – kvaliteten väger tyngst.' } },
-  { id: 'app-screener', where: 'app', label: 'AI-triage i screenern', ctx: 'screener_triage', model: 'claude-sonnet-5', effort: 'high',
+    rec: { model: 'claude-opus-5-6', effort: 'high', why: 'Rör dina pengar direkt – kvaliteten väger tyngst.' } },
+  { id: 'app-screener', where: 'app', label: 'AI-triage i screenern', ctx: 'screener_triage', model: 'claude-sonnet-5-6', effort: 'high',
     desc: 'Vaskar fram 3–15 bolag ur screenerlistan.',
-    rec: { model: 'claude-sonnet-5-5', effort: 'high', why: 'Långt underlag med nyckeltal – Sonnet klarar det bra till halva Opus-priset.' } },
-  { id: 'app-deep',   where: 'app',   label: 'Institutionell djupanalys', ctx: 'deep_analysis', model: 'claude-sonnet-5', effort: 'high',
+    rec: { model: 'claude-sonnet-5-6', effort: 'high', why: 'Långt underlag med nyckeltal – Sonnet klarar det bra till halva Opus-priset.' } },
+  { id: 'app-deep',   where: 'app',   label: 'Institutionell djupanalys', ctx: 'deep_analysis', model: 'claude-sonnet-5-6', effort: 'high',
     desc: 'Djupanalysen av ett enskilt bolag.',
-    rec: { model: 'claude-opus-5-5', effort: 'high', why: 'Ett köpbeslut i taget – värt den djupare modellen.' } },
-  { id: 'app-final',  where: 'app',   label: 'Slutsteget', ctx: 'portfolio_final', model: 'claude-sonnet-5', effort: 'high',
+    rec: { model: 'claude-opus-5-6', effort: 'high', why: 'Ett köpbeslut i taget – värt den djupare modellen.' } },
+  { id: 'app-final',  where: 'app',   label: 'Slutsteget', ctx: 'portfolio_final', model: 'claude-sonnet-5-6', effort: 'high',
     desc: 'Väger ihop genomlysningen och djupanalyserna till en orderlista i Min portfölj.',
-    rec: { model: 'claude-opus-5-5', effort: 'high', why: 'Bestämmer vad som köps och säljs – samma vikt som genomlysningen.' } },
-  { id: 'app-translate', where: 'app', label: 'Översättning', ctx: 'translate', model: 'claude-haiku-4-5', effort: null,
+    rec: { model: 'claude-opus-5-6', effort: 'high', why: 'Bestämmer vad som köps och säljs – samma vikt som genomlysningen.' } },
+  { id: 'app-translate', where: 'app', label: 'Översättning', ctx: 'translate', model: 'claude-haiku-5-5', effort: 'low',
     desc: '🌐 Översätt till svenska – bolagsbeskrivningen på aktiesidan.',
     rec: { model: 'claude-haiku-5-5', effort: 'low', why: 'Enkel uppgift – tio gånger billigare än Haiku 4.5.' } },
 ];

@@ -82,7 +82,7 @@ test('en hel CIO-analys sparas, med komplett underlag', async () => {
   assert.equal(saved[0].analysis, HEL);
   assert.deepEqual(saved[0].snapshot.missing_data, []);
   assert.equal(saved[0].snapshot.central_banks_and_inflation.us_cpi_yoy_pct.value, 3.7);
-  assert.equal(info.model, 'claude-sonnet-5');
+  assert.equal(info.model, 'claude-sonnet-5-6');
   assert.ok(!sentToClaude[0].messages[0].content.includes('Saknat underlag'));
 });
 
@@ -141,7 +141,7 @@ test('CIO-analysen får samma utrymme som i appen, dubbelt på Max', async () =>
   setModelChoices(aiChoicesMerge([{ id: 'cio', model: 'claude-opus-5-5', effort: 'max' }]));
   await runCioAnalysis();
   assert.deepEqual(sentToClaude.map(b => [b.model, b.max_tokens]),
-    [['claude-sonnet-5', 64000], ['claude-sonnet-5-5', 64000], ['claude-opus-5-5', 128000]]);
+    [['claude-sonnet-5-6', 64000], ['claude-sonnet-5-5', 64000], ['claude-opus-5-5', 128000]]);
   assert.ok(sentToClaude.every(b => b.stream === true));
 });
 
@@ -185,9 +185,10 @@ test('extract: verktygets argument sätts ihop ur strömmen', async () => {
   const want = { companies: [{ name: 'Åäö "AB"', direction: 'gynnas' }], analysis: 'Rad 1\nRad 2' };
   reply = () => sse({ tool: JSON.stringify(want), stop: 'tool_use' });
   const r = await extract('p', { name: 'x' }, { context: 'engine-megatrends' });
-  assert.deepEqual(r, { input: want, model: 'claude-sonnet-5' });
+  assert.deepEqual(r, { input: want, model: 'claude-sonnet-5-6' });
   assert.equal(usageRows[0].context, 'engine-megatrends');
-  assert.deepEqual(sentToClaude[0].tool_choice, { type: 'tool', name: 'x' });
+  assert.deepEqual(sentToClaude[0].tool_choice, { type: 'auto' });
+  assert.match(sentToClaude[0].messages[0].content, /anropa verktyget x\./);
   reply = () => sse({ tool: '', stop: 'tool_use' });                            // verktyg utan argument
   assert.deepEqual((await extract('p', { name: 'x' })).input, {});
 });
@@ -208,7 +209,7 @@ test('extract: kapat eller saknat verktygsanrop ger rätt orsak, och kostnaden l
 
 test('synthesize lämnar stop_reason vidare', async () => {
   reply = () => sse({ text: ' Läget: lugnt. ', stop: 'max_tokens' });
-  assert.deepEqual(await synthesize('p', { context: 'engine-risk', maxTokens: 4096 }), { text: 'Läget: lugnt.', model: 'claude-sonnet-5', stop_reason: 'max_tokens' });
+  assert.deepEqual(await synthesize('p', { context: 'engine-risk', maxTokens: 4096 }), { text: 'Läget: lugnt.', model: 'claude-sonnet-5-6', stop_reason: 'max_tokens' });
   assert.ok(logged.some(l => /engine-risk.*kapades av max_tokens/.test(l)));
 });
 

@@ -5,7 +5,7 @@
 // på två ställen. Ren JS, bara beroende av sektorlistan (shared/sectors.js laddas före). Marknadsdatan
 // hämtas via appens egna /api-proxys: `base` = '' i webbläsaren, appens URL i motorn.
 
-const CIO_MODEL = 'claude-sonnet-5';
+const CIO_MODEL = 'claude-sonnet-5-6';
 const CIO_SECTORS = typeof module !== 'undefined' && module.exports ? require('./sectors').SECTOR_MAP : SECTOR_MAP;
 
 const CIO_SYSTEM_PROMPT = `Du är en världsledande makroekonom och Chief Investment Officer (CIO). Din expertis ligger

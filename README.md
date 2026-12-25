@@ -33,14 +33,14 @@ Hantera modeller
 
 Du kan konfigurera vilka Anthropic-modeller som ska vara tillgängliga i frontend genom miljövariabler.
 
-- `CLAUDE_ALLOWED_MODELS` — kommaseparerad lista över modellnamn, t.ex. `claude-2,claude-sonnet-4-6`.
+- `CLAUDE_ALLOWED_MODELS` — kommaseparerad lista över modellnamn, t.ex. `claude-sonnet-5-6,claude-opus-5-6`.
 - `CLAUDE_DEFAULT_MODEL` — (valfritt) default-modell om ingen anges.
 
 Exempel (PowerShell, temporärt för session):
 
 ```powershell
-$env:CLAUDE_ALLOWED_MODELS = "claude-2,claude-sonnet-4-6"
-$env:CLAUDE_DEFAULT_MODEL = "claude-2"
+$env:CLAUDE_ALLOWED_MODELS = "claude-sonnet-5-6,claude-opus-5-6"
+$env:CLAUDE_DEFAULT_MODEL = "claude-sonnet-5-6"
 npm start
 ```
 
