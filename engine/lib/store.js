@@ -351,6 +351,26 @@ async function lockRadarRows({ as_of, report_date, tickers }, at) {
   if (!res.ok) throw new Error(`Supabase-skrivning (report_radar, låsning) misslyckades (${res.status}): ${await res.text()}`);
 }
 
+// Låsta rader för rapporter från–till där något av utfallet saknas.
+const readRadarOutcomes = ({ from, to }) => readAll('report_radar',
+  'select=ticker,as_of,report_date,ret_day,ret_20d,ret_60d&locked_at=not.is.null&or=(ret_day.is.null,ret_20d.is.null,ret_60d.is.null)' +
+  `&report_date=gte.${from}&report_date=lte.${to}&order=ticker,as_of`);
+
+// Fyller i utfallet (ret_*) på en låst rad.
+async function setRadarOutcome({ ticker, as_of }, values) {
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/report_radar?ticker=eq.${encodeURIComponent(ticker)}&as_of=eq.${as_of}&locked_at=not.is.null`, {
+    method: 'PATCH',
+    headers: {
+      apikey: SERVICE_KEY,
+      Authorization: `Bearer ${SERVICE_KEY}`,
+      'Content-Type': 'application/json',
+      Prefer: 'return=minimal'
+    },
+    body: JSON.stringify(values)
+  });
+  if (!res.ok) throw new Error(`Supabase-skrivning (report_radar, utfall) misslyckades (${res.status}): ${await res.text()}`);
+}
+
 // AI-kostnadslogg: en rad per AI-anrop från motorn (user_id = null). Servicerollen
 // kringgår RLS. Se supabase-ai-usage.sql.
 async function recordAiUsage(row) {
@@ -461,5 +481,5 @@ module.exports = {
   upsertSignals, recentExternalIds, upsertRiskAnalysis, recentSignals, upsertMegatrend,
   upsertCioAnalysis, recentCioAllocations, latestMegatrends, getEngineSettings, markEngineRun, lastAiUsageAt,
   getThemes, insertThemes, getAIFunds, updateAIFundData, upsertEarnings, pruneEarnings,
-  earningsTableExists, radarTableExists, readCalendar, readRadarRows, upsertRadarRows, lockRadarRows, recordAiUsage
+  earningsTableExists, radarTableExists, readCalendar, readRadarRows, upsertRadarRows, lockRadarRows, readRadarOutcomes, setRadarOutcome, recordAiUsage
 };

@@ -104,3 +104,18 @@ test('låsning: sista raden före rapportdagen, och bara när datumet är bekrä
   const calendar = [cal('A.ST', '2027-01-28', '2027-01-28'), cal('B.ST', '2027-01-28', '2027-01-27'), cal('C.ST', '2027-01-27', '2027-01-28'), cal('D.ST', '2027-01-29', '2027-01-28')];
   assert.deepEqual(radar.pickLocks(rows, calendar, '2027-01-28'), [{ as_of: '2027-01-27', report_date: '2027-01-28', tickers: ['A.ST'] }]);
 });
+
+test('utfallet: dagens kurs och tomma dagar tas inte med, okänd aktie ger null', () => {
+  const at = (d) => Date.parse(d + 'T08:00:00Z') / 1000;
+  const json = { chart: { result: [{ meta: { gmtoffset: 3600 }, timestamp: ['2027-01-27', '2027-01-28', '2027-01-29'].map(at), indicators: { quote: [{ close: [100, null, 105] }] } }] } };
+  assert.deepEqual(radar.parseCloses(json, '2027-01-29'), [['2027-01-27', 100]]);
+  assert.deepEqual(radar.parseCloses(json, '2027-01-30'), [['2027-01-27', 100], ['2027-01-29', 105]]);
+  assert.equal(radar.parseCloses({ chart: { result: null } }, '2027-01-30'), null);
+});
+
+test('utfallet: bara det som saknas och har passerat hämtas', () => {
+  assert.deepEqual(radar.missingOutcomes({}, -1), []);
+  assert.deepEqual(radar.missingOutcomes({}, 0), ['ret_day']);
+  assert.deepEqual(radar.missingOutcomes({ ret_day: 0 }, 19), []);
+  assert.deepEqual(radar.missingOutcomes({ ret_day: 0 }, 60), ['ret_20d', 'ret_60d']);
+});

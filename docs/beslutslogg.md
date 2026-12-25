@@ -9,6 +9,26 @@ Nyast först. Poster som ångrats stryks inte — de får en rad om vad som ersa
 
 ---
 
+### 2026-12-25 · Rapportradarn, etapp 4: utfallet räknas mot hela börsen, och femtedelen väljs per säsong
+
+Motorn fyller i hur kursen gick efter rapporten, och vyn Rapportradar visar kommande rapporter och träffsäkerheten.
+Måttet är detsamma som i planen och bestämdes innan det fanns något utfall: femtedelen med högst poäng ska ha minst 19 % lyft på
+10 procentenheter eller mer, mot normala 9,5 %.
+
+- **Index är OMXSPI, inte OMXS30** som i resten av appen. Normalnivån mättes mot det, och de flesta bolagen på listan är små.
+  Motorns räkning gav exakt samma normalnivå på höstens 326 rapporter (9,5 % upp, 8,6 % ner).
+- **Femtedelen väljs inom varje säsong.** Annars kan en säsong med höga poäng ta alla platser. **Kostnad:** under pågående säsong
+  ändras det vilka bolag som ingår. En säsong med färre än 25 rapporter visas inte som träffsäkerhet.
+- **20 och 60 handelsdagar räknas från rapportdagens stängning**, så att rapportlyftet inte räknas två gånger. Utdelningar räknas
+  inte in, vare sig för bolaget eller index, vilket drar ner bolag som delar ut under våren.
+- **Rapporter efter stängning mäts på fel dag:** kursen rör sig först dagen därpå. Det är ovanligt i Sverige och gäller även
+  normalnivån, så jämförelsen håller.
+- **Ett ifyllt utfall ändras aldrig**, och utan avslut på rapportdagen blir det tomt.
+- **A- och B-aktier räknas som ett bolag, B-aktien i första hand.** Uppskattade rapportdatum räknas inte.
+- Poängräkningen flyttades till `shared/radar.js`, så att appen förklarar poängen med samma räkning som motorn. Den är oförändrad.
+
+---
+
 ### 2026-12-25 · Rapportradarn, etapp 3: poängen är 50 när inget har hänt, och försämringar drar ner
 
 Varje signal ger 0–25 med 12,5 som neutralt, inte 0. Annars hade ett bolag med sänkta prognoser sett likadant ut som ett

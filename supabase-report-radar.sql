@@ -1,6 +1,6 @@
 -- ════════════════════════════════════════════════════════════════
 -- Rapportradarn: poäng före rapporten och utfall efter (kör i Supabase → SQL Editor)
--- Fylls av motorn varje natt (engine/lib/radar.js, poängen i engine/lib/radar-score.js). Se docs/beslutslogg.md.
+-- Fylls av motorn varje natt (engine/lib/radar.js, poängen i shared/radar.js). Se docs/beslutslogg.md.
 -- Skriptet är idempotent – går att köra om utan fel, och inget data försvinner.
 -- ════════════════════════════════════════════════════════════════
 
