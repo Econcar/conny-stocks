@@ -15,15 +15,17 @@ const isoDay = (ms) => new Date(ms).toISOString().slice(0, 10);
 const addDays = (iso, n) => isoDay(Date.parse(iso) + n * DAY);
 
 // FI bryter anslutningen i ungefär vart tionde anrop (uppmätt 2026-12-25), och efter flytten av blankningsregistret
-// svarar vartannat anrop 404 på filer som finns (2026-12-30). Därför görs anropet om vid alla fel. Svaret läses
-// här, eftersom avbrottet även kan komma mitt i filen.
+// svarar vartannat anrop 404 på filer som finns (2026-12-30). Därför görs anropet om vid alla fel. Ibland svarar FI
+// inte alls, och då väntar fetch i fem minuter om den får: vanliga svar tar 1–4 sekunder. Svaret läses här,
+// eftersom avbrottet även kan komma mitt i filen.
 const ATTEMPTS = 10;
+const TIMEOUT_MS = 30000;
 
-async function fetchBuffer(url, label, waitMs = 500) {
+async function fetchBuffer(url, label, waitMs = 500, timeoutMs = TIMEOUT_MS) {
   for (let attempt = 1; ; attempt++) {
     let error;
     try {
-      const res = await fetch(url, { headers: { 'User-Agent': UA } });
+      const res = await fetch(url, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(timeoutMs) });
       if (res.ok) return Buffer.from(await res.arrayBuffer());
       error = new Error(`${label} HTTP ${res.status}`);
     } catch (err) {

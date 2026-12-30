@@ -129,3 +129,11 @@ test('FI:s register: 404 och brutna anslutningar görs om, men inte i all evighe
   await assert.rejects(fi.fetchBuffer('https://x', 'registret', 0), /registret HTTP 404/);
   assert.equal(calls, 13);
 });
+
+test('FI:s register: ett anrop som aldrig får svar avbryts och görs om', async (t) => {
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', (url, { signal }) => (calls++ ? Promise.resolve(new Response('fil'))
+    : new Promise((_, reject) => { const hang = setTimeout(() => {}, 5000); signal.addEventListener('abort', () => { clearTimeout(hang); reject(signal.reason); }); })));
+  assert.equal((await fi.fetchBuffer('https://x', 'registret', 0, 20)).toString(), 'fil');
+  assert.equal(calls, 2);
+});
