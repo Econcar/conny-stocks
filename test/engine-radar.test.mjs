@@ -119,3 +119,13 @@ test('utfallet: bara det som saknas och har passerat hämtas', () => {
   assert.deepEqual(radar.missingOutcomes({ ret_day: 0 }, 19), []);
   assert.deepEqual(radar.missingOutcomes({ ret_day: 0 }, 60), ['ret_20d', 'ret_60d']);
 });
+
+test('FI:s register: 404 och brutna anslutningar görs om, men inte i all evighet', async (t) => {
+  const answers = [() => new Response('', { status: 404 }), () => { throw new TypeError('fetch failed'); }, () => new Response('fil')];
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async () => (answers[calls++] || answers[0])());
+  assert.equal((await fi.fetchBuffer('https://x', 'registret', 0)).toString(), 'fil');
+  calls = 3; // därefter bara 404
+  await assert.rejects(fi.fetchBuffer('https://x', 'registret', 0), /registret HTTP 404/);
+  assert.equal(calls, 13);
+});
