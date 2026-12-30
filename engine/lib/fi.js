@@ -8,28 +8,29 @@ const zlib = require('zlib');
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36';
 const INSIDER_URL = 'https://marknadssok.fi.se/publiceringsklient/sv-SE/Search/Search';
-const SHORT_URL = 'https://www.fi.se/sv/vara-register/blankningsregistret/';
+const SHORT_URL = 'https://www.fi.se/sv/vara-register/fis-marknadsregister/blankning/register/';
 const DAY = 86400000;
 
 const isoDay = (ms) => new Date(ms).toISOString().slice(0, 10);
 const addDays = (iso, n) => isoDay(Date.parse(iso) + n * DAY);
 
-// FI bryter anslutningen i ungefär vart tionde anrop (uppmätt 2026-12-25), därför görs anropet om vid
-// nätverksfel och 5xx. Svaret läses här, eftersom avbrottet även kan komma mitt i filen.
-async function fetchBuffer(url, label) {
+// FI bryter anslutningen i ungefär vart tionde anrop (uppmätt 2026-12-25), och efter flytten av blankningsregistret
+// svarar vartannat anrop 404 på filer som finns (2026-12-30). Därför görs anropet om vid alla fel. Svaret läses
+// här, eftersom avbrottet även kan komma mitt i filen.
+const ATTEMPTS = 10;
+
+async function fetchBuffer(url, label, waitMs = 500) {
   for (let attempt = 1; ; attempt++) {
     let error;
     try {
       const res = await fetch(url, { headers: { 'User-Agent': UA } });
       if (res.ok) return Buffer.from(await res.arrayBuffer());
       error = new Error(`${label} HTTP ${res.status}`);
-      if (res.status < 500) throw Object.assign(error, { final: true });
     } catch (err) {
-      if (err.final) throw err;
       error = new Error(`${label}: ${(err.cause && err.cause.message) || err.message}`);
     }
-    if (attempt === 4) throw error;
-    await new Promise((r) => setTimeout(r, attempt * 1000));
+    if (attempt === ATTEMPTS) throw error;
+    await new Promise((r) => setTimeout(r, attempt * waitMs));
   }
 }
 
@@ -223,5 +224,5 @@ function shortLevel(positions, day) {
 
 module.exports = {
   fetchInsiderTrades, fetchShorts, shortLevel, normName, addDays,
-  parseInsiderCsv, odsRows, parsePositions, parseAggregate // för enhetstest
+  fetchBuffer, parseInsiderCsv, odsRows, parsePositions, parseAggregate // för enhetstest
 };
