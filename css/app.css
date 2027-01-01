@@ -132,6 +132,11 @@ body { min-height: 100vh; display: flex; }
 .card-title { font-size: 12px; font-weight: 500; color: var(--text2); letter-spacing: 0.04em; text-transform: uppercase; margin-bottom: 14px; }
 .chart-wrap { position: relative; height: 200px; }
 
+.infl-legend { display: flex; flex-wrap: wrap; gap: 6px 22px; margin-bottom: 10px; font-size: 12px; color: var(--text2); }
+.infl-legend b { color: var(--text); font-family: var(--mono); font-weight: 500; }
+.infl-key { display: inline-block; width: 14px; height: 3px; border-radius: 2px; margin-right: 7px; vertical-align: middle; }
+.infl-table { max-height: 320px; overflow: auto; margin-top: 14px; }
+
 /* ── Stock table ── */
 .table-wrap { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; }

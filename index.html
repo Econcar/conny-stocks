@@ -12,6 +12,7 @@
 <script src="shared/funds.js"></script>
 <script src="shared/profile.js"></script>
 <script src="shared/fees.js"></script>
+<script src="shared/inflation.js"></script>
 <script src="shared/orders.js"></script>
 <script src="shared/risk.js"></script>
 <script src="shared/engine-schedule.js"></script>
@@ -373,6 +374,19 @@
         <div class="card"><div class="card-title">USA</div><div id="macro-usa" style="font-size:12px;line-height:2;color:var(--text2)">10-årsränta: <span id="m-us10y" style="color:var(--text)">…</span><br>BNP-tillväxt (årstakt): <span id="m-us-gdp" style="color:var(--text)">…</span><br>Inflation (CPI å/å): <span id="m-us-cpi" style="color:var(--text)">…</span><br>Kärninflation (å/å): <span id="m-us-core" style="color:var(--text)">…</span><br>Arbetslöshet: <span id="m-us-unemp" style="color:var(--text)">…</span><div style="margin-top:8px;font-size:10px;color:var(--text3)">Live · ränta: Yahoo, statistik: FRED (månad inom parentes)</div></div></div>
         <div class="card"><div class="card-title">Sverige</div><div id="macro-se" style="font-size:12px;line-height:2;color:var(--text2)">USD/SEK: <span id="m-usdsek" style="color:var(--text)">…</span><br>Styrränta: <span id="m-se-repo" style="color:var(--text)">…</span><br>Inflation (KPIF å/å): <span id="m-se-cpi" style="color:var(--text)">…</span><br>Arbetslöshet: <span id="m-se-unemp" style="color:var(--text)">…</span><br>BNP-tillväxt (å/å): <span id="m-se-gdp" style="color:var(--text)">…</span><div style="margin-top:8px;font-size:10px;color:var(--text3)">Live · USD/SEK & styrränta: Yahoo/Riksbank, KPIF: SCB, övrigt: FRED/OECD</div></div></div>
         <div class="card"><div class="card-title">Geopolitik & risker</div><div id="macro-geo" style="font-size:12px;line-height:2;color:var(--text2)">Iran-USA konflikt · Oljepriser<br>Trump-tullar · Handelskrig<br>NATO-upprustning Europa<br>AI-kapplöpning · Halvledare<br>SpaceX IPO $1,75T (jun 2026)</div></div>
+      </div>
+      <div class="card" style="margin-bottom:14px">
+        <div class="card-title">Inflation – årstakt per månad</div>
+        <div class="filter-row" style="margin-bottom:10px" id="infl-periods">
+          <div class="filter-chip" data-years="5" onclick="setInflationYears(5)">5Å</div>
+          <div class="filter-chip on" data-years="10" onclick="setInflationYears(10)">10Å</div>
+          <div class="filter-chip" data-years="20" onclick="setInflationYears(20)">20Å</div>
+          <div class="filter-chip" data-years="0" onclick="setInflationYears(0)">Max</div>
+        </div>
+        <div class="infl-legend" id="infl-legend">Hämtar…</div>
+        <div class="chart-wrap" style="height:280px"><canvas id="inflationChart" role="img" aria-label="Inflation i årstakt för Sverige, euroområdet och USA. Siffrorna per år står i tabellen under grafen."></canvas></div>
+        <div class="infl-table" id="infl-table"></div>
+        <div style="margin-top:8px;font-size:10px;color:var(--text3)">Prisförändring mot samma månad året före. Sverige: KPIF (SCB) · Euroområdet: HIKP (EU-måttet) · USA: KPI (FRED). Måtten skiljer sig lite åt. Streckad linje = 2 %, centralbankernas mål.</div>
       </div>
       <div class="card">
         <div class="card-title">Globala index – ÅTD jämförelse 2026</div>
