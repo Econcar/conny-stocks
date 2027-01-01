@@ -88,7 +88,8 @@ function radarWhy(row, id) {
     if(!raw.result) return 'Åtta kvartal i rad med resultat finns inte för bolaget.';
     if(row[id] == null) return 'Det senaste kända kvartalet är för gammalt för att jämföra med.';
     const q = raw.result.quarters, kind = raw.result.kind === 'ebitda' ? 'EBITDA' : 'Nettoresultat';
-    return `${kind} senaste kvartalet: ${radarMkr(q[0])}, mot ${radarMkr(q[4])} i fjol. Kvartalet som rapporten jämförs med: ${radarMkr(q[3])}, mot ${radarMkr(q[7])} året innan.`;
+    const pull = d => d > 0 ? ' (drar upp)' : d < 0 ? ' (drar ner)' : '';
+    return `${kind} senaste kvartalet: ${radarMkr(q[0])}, mot ${radarMkr(q[4])} i fjol${pull(q[0] - q[4])}. Kvartalet som rapporten jämförs med: ${radarMkr(q[3])}, mot ${radarMkr(q[7])} året innan${pull(q[7] - q[3])}.`;
   }
   if(id === 's_estimates') {
     const c = radarEstimateChange(raw.estimates, row.report_date);
