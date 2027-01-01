@@ -331,7 +331,58 @@ async function fillScbKpif(id) {
   el.textContent = d ? d.value.toFixed(1) + '%' + (d.period ? ' (' + d.period + ')' : '') : '–';
 }
 
+// ══════════ INFLATION (historik) ══════════
+let inflationChartInstance = null;
+let inflationData = null;
+let inflationYears = 10; // 0 = allt
+const inflPct = v => v == null ? '–' : fmtSekNum(v, 1) + '%';
+
+function setInflationYears(years) {
+  inflationYears = years;
+  document.querySelectorAll('#infl-periods .filter-chip').forEach(c => c.classList.toggle('on', +c.dataset.years === years));
+  drawInflation();
+}
+
+async function loadInflation() {
+  try {
+    const r = await fetch('/api/inflation');
+    const d = await r.json();
+    if(r.ok && INFLATION_REGIONS.some(x => d[x.key] && d[x.key].length)) inflationData = d;
+  } catch(e) { /* meddelandet nedan */ }
+  if(inflationData) drawInflation();
+  else document.getElementById('infl-legend').textContent = 'Kunde inte hämta inflationssiffrorna. Försök igen senare.';
+}
+
+function drawInflation() {
+  if(!inflationData) return;
+  document.getElementById('infl-legend').innerHTML = INFLATION_REGIONS.map(r => {
+    const last = (inflationData[r.key] || []).slice(-1)[0];
+    return `<span><span class="infl-key" style="background:${r.color}"></span>${r.label} (${r.measure}) <b>${last ? inflPct(last[1]) : 'ingen data'}</b>${last ? ' ' + escHtml(last[0]) : ''}</span>`;
+  }).join('');
+
+  const { months, values } = inflationSeries(inflationData, inflationYears);
+  if(inflationChartInstance) inflationChartInstance.destroy();
+  inflationChartInstance = new Chart(document.getElementById('inflationChart').getContext('2d'), {
+    type: 'line',
+    data: { labels: months, datasets: [
+      ...INFLATION_REGIONS.map((r, i) => ({ label: r.label, data: values[i], borderColor: r.color, backgroundColor: r.color, borderWidth: 2, pointRadius: 0, pointHoverRadius: 4, spanGaps: true })),
+      { label: 'Mål', data: months.map(() => 2), borderColor: '#8b91a8', borderWidth: 1, borderDash: [4, 4], pointRadius: 0, pointHoverRadius: 0 }
+    ] },
+    options: { responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
+      plugins: { legend: { display: false }, tooltip: { filter: i => i.datasetIndex < INFLATION_REGIONS.length, callbacks: { label: i => ' ' + i.dataset.label + ': ' + inflPct(i.parsed.y) } } },
+      scales: { x: { grid: { color: 'rgba(255,255,255,0.04)' }, ticks: { color: '#8b91a8', font: { size: 10 }, maxTicksLimit: 8, maxRotation: 0 } },
+        y: { grid: { color: 'rgba(255,255,255,0.04)' }, ticks: { color: '#8b91a8', font: { size: 10 }, callback: v => v + '%' } } } }
+  });
+
+  const from = months.length ? months[0].slice(0, 4) : '';
+  const rows = inflationByYear(inflationData).filter(r => r.year >= from);
+  document.getElementById('infl-table').innerHTML = `<table class="wl-table">
+    <thead><tr><th>Snitt per år</th>${INFLATION_REGIONS.map(r => `<th class="num">${r.label}</th>`).join('')}</tr></thead>
+    <tbody>${rows.map(r => `<tr><td>${r.year}${r.partial ? ' <span class="muted">hittills</span>' : ''}</td>${r.avg.map(v => `<td class="num">${inflPct(v)}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+}
+
 async function renderMacro() {
+  loadInflation();
   // Datumstämpel: aktuell månad/år istället för fast "juni 2026"
   const dateEl = document.getElementById('macro-date');
   if(dateEl) dateEl.textContent = '· Globalt läge ' + new Date().toLocaleDateString('sv-SE', { month:'long', year:'numeric' });

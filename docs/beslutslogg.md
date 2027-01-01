@@ -9,6 +9,20 @@ Nyast först. Poster som ångrats stryks inte — de får en rad om vad som ersa
 
 ---
 
+### 2027-01-01 · Historisk inflation: varje region med sitt eget huvudmått
+
+Makro visar inflationen i årstakt för Sverige (KPIF, SCB, från 1988), euroområdet (HIKP, Eurostat, från 1997) och USA
+(KPI, FRED, från 1948), via `/api/inflation`.
+
+**Varför:** det är måtten som styr eller följs mest på varje håll, och Sverige och USA är samma mått som redan visas på sidan.
+**Kostnad:** de är inte helt jämförbara. HIKP saknar till exempel kostnaden för att bo i eget hus, som ingår i USA:s KPI.
+
+- **Den svenska historiken är SCB:s slutliga KPIF.** Kortet "Sverige" visar snabb-KPI, som kommer tidigare. De kan därför
+  skilja sig någon tiondel, eller en månad, åt.
+- **Årssiffran är snittet av månadernas årstakt**, inte årets prisökning från januari till december.
+
+---
+
 ### 2026-12-25 · Rapportradarn, etapp 4: utfallet räknas mot hela börsen, och femtedelen väljs per säsong
 
 Motorn fyller i hur kursen gick efter rapporten, och vyn Rapportradar visar kommande rapporter och träffsäkerheten.
