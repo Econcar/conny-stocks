@@ -532,7 +532,22 @@
 
     <div class="section" id="section-radar">
       <div class="page-title">Rapportradar <span>· Svenska bolag som snart rapporterar</span><span class="update-stamp" id="stamp-radar"></span></div>
-      <div class="info-msg"><b>Ett test, inget köpråd.</b> Poängen väger ihop resultat, analytikernas prognoser, insynsköp och blankning före rapporten. 50 är neutralt. Ingen vet än om hög poäng betyder något: det följs upp under två rapportsäsonger under <b>Så gick det</b>. Poängen används inte någon annanstans i appen.</div>
+      <div class="info-msg"><b>Ett test, inget köpråd.</b> Poängen väger ihop resultat, analytikernas prognoser, insynsköp och blankning före rapporten. 50 är neutralt. Ingen vet än om hög poäng betyder något: det följs upp under två rapportsäsonger under <b>Så gick det</b>. Poängen används inte någon annanstans i appen.
+        <details id="radar-guide" style="margin-top:10px">
+          <summary style="cursor:pointer;color:var(--accent);font-size:12px;user-select:none">Så läser du poängen</summary>
+          <div style="font-size:12px;line-height:1.7;color:var(--text2);margin-top:10px;border-top:1px solid var(--border);padding-top:10px">
+            <b style="color:var(--text)">Poängen</b> går från 0 till 100, och 50 är neutralt. Talen vid signalerna visar hur många steg var och en drar upp eller ner från 50. Prognoser −4 och Vändningsläge −2 ger alltså 50 − 4 − 2 = 44: nästan neutralt, lite åt det svaga hållet. En signal kan dra högst 12,5 steg åt varje håll, eller knappt 17 när en av de fyra saknas.<br>
+            <b style="color:var(--text)">0</b> betyder att inget har hänt, eller att det tar ut varandra. <b style="color:var(--text)">–</b> betyder att signalen inte gick att räkna.
+            <div style="margin-top:8px"><b style="color:var(--text)">Signalerna</b></div>
+            <div style="padding-left:12px">
+              <b>Vändningsläge</b> väger två jämförelser lika tungt, räknat mot bolagets börsvärde. Ett bättre senaste kvartal än i fjol drar upp. Ett starkt kvartal i fjol att jämföra den kommande rapporten med drar ner, eftersom det är svårare att slå. Därför kan signalen bli minus fast resultatet har stigit.<br>
+              <b>Prognoser</b>: höjda vinstprognoser från analytikerna på 90 dagar drar upp, sänkta drar ner. 20 % ger fullt utslag.<br>
+              <b>Insynsköp</b>: ledning och styrelse som köper för mer än de säljer över börsen på 90 dagar drar upp, tvärtom drar ner.<br>
+              <b>Blankning</b>: blankare tjänar på att kursen faller. Minskade stora positioner på 60 dagar drar upp, ökade drar ner.
+            </div>
+            <div style="margin-top:8px"><b style="color:var(--text)">Vad poängen inte säger:</b> den är ingen köp- eller säljsignal. I ett test på 5 188 gamla rapporter (2021–2026) steg aktien minst 10 procentenheter mer än index på rapportdagen i 8,7 % av fallen för femtedelen med högst poäng, mot 7,6 % för alla bolag. Det är nästan ingen skillnad. Prognoserna gick inte att testa bakåt, så de prövas först nu.</div>
+          </div>
+        </details></div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px">
         <div class="filter-chip" data-v="next" onclick="setRadarTab('next')">Kommande rapporter</div>
         <div class="filter-chip" data-v="done" onclick="setRadarTab('done')">Så gick det</div>

@@ -148,6 +148,7 @@ try {
         const body = document.getElementById('radar-body');
         out.rows = body.querySelectorAll('.radar-row').length; out.next = body.textContent; out.html = body.querySelectorAll('.radar-row summary b').length;
         setRadarTab('done'); out.done = body.textContent;
+        out.why = radarWhy({ s_turnaround: 10, raw: { result: { kind: 'ebitda', quarters: [173e6, 0, 0, 144e6, 146e6, 0, 0, 91e6] } } }, 's_turnaround');
       } finally { sb.from = real; }
       return out;
     });
@@ -155,6 +156,7 @@ try {
     assert(r.html === 0, 'bolagsnamnet tolkas som HTML');
     assert(r.next.includes('höjts med 40,0 %') && r.next.includes('sålt för 2,0 mkr'), 'orsakerna bakom poängen saknas');
     assert(r.next.includes('▲ Prognoser +17') && r.next.includes('▼ Insynsköp −4'), 'signalernas bidrag visas fel');
+    assert(/146 mkr i fjol \(drar upp\)/.test(r.why) && /91 mkr året innan \(drar ner\)/.test(r.why), 'vändningsläget säger inte vad som drar åt vilket håll: ' + r.why);
     assert(/50 % \(3 av 6\)/.test(r.done) && /10 % \(3 av 30\)/.test(r.done), 'träffsäkerheten visas fel');
   });
 
